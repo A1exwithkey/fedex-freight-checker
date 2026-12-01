@@ -6,7 +6,7 @@
 - 代码由 Git 管理，并通过 GitHub commit 触发 Vercel 自动部署。
 - 访问人数、打开次数和试算次数写入 Supabase。
 - Vercel Analytics 用于查看页面访问趋势。
-- Cloudflare Worker 用于燃油费自动检查和 Telegram 通知。
+- Cloudflare Worker 用于燃油费自动检查和发布。
 
 ## 访问和试算统计
 
@@ -64,7 +64,7 @@ vercel_app/supabase_usage_stats.sql
 - 套用 FedEx APAC 燃油表。
 - 写入 `vercel_app/data/rate_config.json`。
 - Vercel 自动部署。
-- Telegram 通知结果。
+- Cloudflare 运行日志记录结果，GitHub Actions 在后续时段补查。
 
 后续需要做一次端到端验收：
 
@@ -88,13 +88,7 @@ vercel_app/supabase_usage_stats.sql
 
 ## 汇率更新
 
-当前网页运行时读取 ECB 汇率接口。
-
-后续优化：
-
-- 增加失败告警。
-- 增加最近一次成功汇率缓存。
-- 页面继续保留人工覆盖输入。
+网页默认 1 USD = 6.5 CNY，允许人工调整。ECB 接口独立保留供参考。
 
 ## 推荐近期任务
 

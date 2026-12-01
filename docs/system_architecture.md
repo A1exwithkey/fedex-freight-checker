@@ -23,7 +23,7 @@ Excel 和 Streamlit 版本只作为历史验证资产，不再作为生产入口
 | `vercel_app/data/fedex_ip_ie_data.json` | IP / IE 报价核心数据 | 是 |
 | `vercel_app/data/rate_config.json` | 网页版本、燃油、汇率默认值 | 是 |
 | `vercel_app/lib/calculator.ts` | 运费核价核心计算逻辑 | 是 |
-| `vercel_app/app/api/exchange-rate/route.ts` | 汇率接口 | 是 |
+| `vercel_app/app/api/exchange-rate/route.ts` | 独立 ECB 参考接口，供健康检查查看 | 是 |
 | `vercel_app/app/api/stats/route.ts` | Supabase 统计接口 | 是 |
 | `cloudflare/fuel-surcharge-worker/` | 燃油费自动检查和发布 | 是 |
 | `scripts/08_health_check.py` | 线上健康检查 | 是 |
@@ -60,8 +60,8 @@ Excel 和 Streamlit 版本只作为历史验证资产，不再作为生产入口
 - GitHub：代码和配置版本
 - Cloudflare Worker：燃油费定时检查和自动发布
 - Supabase：访问和试算统计
-- Telegram：燃油检查通知
-- ECB：汇率来源
+- Cloudflare 日志：燃油检查和发布记录
+- ECB：参考汇率。核价页使用可编辑的 6.5 默认值
 - EIA + FedEx 燃油表：燃油费来源
 
 ### 配置层

@@ -40,8 +40,8 @@
       "default_fuel_rate": 0.515
     }
   ],
-  "default_exchange_rate": 6.8,
-  "exchange_rate_source": "Frankfurter reference rate; manual override allowed",
+  "default_exchange_rate": 6.5,
+  "exchange_rate_source": "Manual default; editable in the quote calculator",
   "exchange_rate_updated_at": "Manual default",
   "fuel_source_url": "https://www.fedex.com/zh-cn/shipping/surcharges.html",
   "fuel_table_url": "https://www.fedex.com/content/dam/fedex/international/rates/fedex-fuel-table-may-2026-apac.pdf",

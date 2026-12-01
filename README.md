@@ -1,8 +1,17 @@
 # fedex-freight-checker / 运费核价助手
 
-当前网页版本：UI v3.3 / 数据更新 2026-09-15
+当前网页界面版本：UI v3.3。费率日期以页面「数据参考」和配置文件为准。
 
 这是一个内部 FedEx 运费快速预估工具。当前生产主线是 Vercel / Next.js 网页版；Excel 和 Streamlit 版本保留为历史验证资产，不再作为线上入口。
+
+## 当前状态
+
+- 版本：UI v3.3。燃油配置的适用周见 `vercel_app/data/rate_config.json`，生产版本以 Vercel 部署记录为准。
+- 旺季附加费：2026-09-20 及以前按 2026-09-02 版，2026-09-21 起按新版；打开的页面每分钟复查北京时间日期。此前代码构建会直接采用新版；当前线上构建身份未复核，部署并验收前请勿把线上估算视作已按旧费率计算。
+- 是否在用：在用，本机 `PROJECT_INVENTORY.md` 真值表标记为当前线上主线；本地旧仓库 `fedex-freight-checker` 已归档。
+- 入口：主网址 <https://microsensor-fedex.vercel.app/>、备用网址 <https://vercelapp-brown-mu.vercel.app/>。统计可用性取决于部署的 Supabase 环境配置。
+- 上下游：上游为 `data_raw/` FedEx 协议价 / 旺季附加费 / 燃油表 PDF 与 EIA USGC 周价格（经 Cloudflare Worker 读取）；运行时数据为 `vercel_app/data/*.json`；下游为 Vercel 部署（GitHub push 自动触发）和 Supabase 使用统计。
+- 仓库说明：本地目录名为 `fedex-freight-checker-cloud`，GitHub 远程仓库名为 `fedex-freight-checker`（PUBLIC），两者是同一项目；不要与已归档的本地旧仓库混淆。
 
 线上地址：
 
@@ -86,7 +95,7 @@ npm run build
 - `weight_kg`：实际重量 kg，保留两位小数
 - `fuel_surcharge_rate`：燃油附加费率，默认读取配置
 - `redundancy_rate`：额外冗余比例，默认 10%，内部等价于乘数 1.1
-- `exchange_rate_cny_usd`：CNY/USD 汇率，默认从汇率接口读取，失败时回退配置值
+- `exchange_rate_cny_usd`：每 1 USD 对应的 CNY，默认 6.5，可在报价页面手动调整
 
 输出：
 
@@ -119,12 +128,12 @@ Final USD = (Base Freight CNY + Seasonal Surcharge CNY) × (1 + Fuel Rate) × (1
 
 ## 数据和版本
 
-- 网页版本：UI v3.3 / 2026-09-15
+- 网页版本：UI v3.3。网页配置版本日期见 `rate_config.json` 的 `web_version`。
 - IP / IE 协议价：2026-01-05
-- 旺季附加费：2026-09-21
+- 旺季附加费：本地代码按北京时间日期选择，2026-09-21 前使用 2026-09-02 版，此后使用 2026-09-21 版
 - 燃油冗余：官网燃油费 + 3%
-- 当前配置燃油费：2026-09-14 至 2026-09-20，FedEx 49.00%，工具 52.00%
-- 汇率：网页运行时读取 ECB 汇率接口，人工仍可覆盖
+- 燃油周期和费率见 `vercel_app/data/rate_config.json`。过期时页面提示复核，保留上次费率供估算。
+- 汇率：默认 1 USD = 6.5 CNY。手动输入即时改变 USD 报价，CNY 明细保持原计算结果。刷新恢复默认值。ECB 接口用于独立参考与运维诊断。
 
 网页运行数据：
 
@@ -169,7 +178,7 @@ Final USD = (Base Freight CNY + Seasonal Surcharge CNY) × (1 + Fuel Rate) × (1
 3. 生成当前适用周和下一适用周的燃油配置
 4. 如果配置变化，提交 GitHub
 5. Vercel 连接 GitHub 后，监听 GitHub commit 自动部署
-6. Telegram Bot 发送检查结果
+6. Cloudflare 运行日志记录抓取和发布状态
 
 当前策略：
 
@@ -198,14 +207,15 @@ python3 scripts/08_health_check.py
 - Worker 当前燃油费
 - GitHub `rate_config.json`
 - 线上网页显示
-- 汇率 API
+- 核价页面默认汇率及 ECB 参考接口状态
 
 若结果不是 `OK`，优先按脚本输出定位链路断点。
 
 燃油自动化兜底：
 
-- Cloudflare Worker：北京时间周一 08:00 和 12:00 尝试自动发布。
-- GitHub Actions watchdog：北京时间周一 08:20 和 12:20 检查并兜底同步 `rate_config.json`。
+- Cloudflare Worker：北京时间周一 08:00、10:00、12:00 共 3 次尝试自动发布（与 `cloudflare/fuel-surcharge-worker/wrangler.toml` 一致，2026-07-06 V3.4.1 起 2 次增加到 3 次）。
+- GitHub Actions watchdog：北京时间周一 08:20、12:20，以及周四、周五 08:20 检查并兜底同步 `rate_config.json`。
+- Cron 计划时间不等于实际成功时间；每周核对 Worker、GitHub Actions、仓库配置和线上部署结果。
 
 ## 当前风险点
 

@@ -9,14 +9,16 @@ newer current fuel week.
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
 
 
 WORKER_URL = os.environ.get(
@@ -83,12 +85,27 @@ def build_fuel_item(worker: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def sync_config(config: dict[str, Any], worker: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+def sync_config(
+    config: dict[str, Any], worker: dict[str, Any], today: date | None = None
+) -> tuple[dict[str, Any], bool]:
     if worker.get("status") != "OK":
-        raise ValueError(f"Worker status is not OK: {worker.get('status')}")
+        raise ValueError(f"Worker status is not OK: {worker.get('status')}. {worker.get('note', '')}")
 
     next_item = build_fuel_item(worker)
+    today = today or datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    start = date.fromisoformat(next_item["start_date"])
+    end = date.fromisoformat(next_item["end_date"])
+    if start.weekday() != 0 or end != start + timedelta(days=6) or not start <= today <= end:
+        raise ValueError(f"Worker fuel week does not cover the current Beijing week: {next_item['label']}")
+    fedex = next_item["fedex_fuel_rate"]
+    buffer = next_item["fuel_buffer_rate"]
+    total = next_item["default_fuel_rate"]
+    if not (0 < fedex <= 1 and 0 < total <= 1 and buffer >= 0
+            and math.isclose(fedex + buffer, total, abs_tol=0.000002)):
+        raise ValueError("Worker fuel rates are invalid or inconsistent.")
     current_label = config.get("fuel_effective_label")
+    if str(current_label or "")[:10] > next_item["start_date"]:
+        raise ValueError("Refusing to replace a newer fuel week.")
     current_default = config.get("default_fuel_rate")
     changed = current_label != next_item["label"] or float(current_default) != float(next_item["default_fuel_rate"])
 

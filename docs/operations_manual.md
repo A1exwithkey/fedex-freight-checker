@@ -76,12 +76,12 @@ npm run build
 3. 计算 FedEx 官网燃油费和官网 +3% 后的工具值。
 4. 如果配置变化，Worker 通过 GitHub API 更新 `vercel_app/data/rate_config.json`。
 5. GitHub 有新 commit 后，Vercel 自动部署。
-6. Telegram 通知检查结果和 GitHub 更新结果。
+6. Cloudflare 运行日志记录检查结果和 GitHub 更新结果。
 
 当前定时：
 
-- Cloudflare Worker：北京时间周一 08:00 和 12:00。
-- GitHub Actions watchdog：北京时间周一 08:20 和 12:20。
+- Cloudflare Worker：北京时间周一 08:00、10:00、12:00。
+- GitHub Actions watchdog：北京时间周一 08:20、12:20，以及周四、周五 08:20。
 
 watchdog 用于检测 Cloudflare Cron 没触发或没完成的情况；若 Worker 已能给出新燃油周但 GitHub 配置仍旧，watchdog 会直接更新 `vercel_app/data/rate_config.json` 并提交 GitHub。
 
@@ -111,17 +111,9 @@ cloudflare/fuel-surcharge-worker/README.md
 
 ### 4. 更新汇率
 
-当前网页运行时读取 ECB 汇率接口：
+网页初始汇率来自 `vercel_app/data/rate_config.json`，默认 1 USD = 6.5 CNY。手动修改后即时换算两个服务的 USD，刷新恢复默认值。汇率无效时保留 CNY 明细，USD 待复核。
 
-```text
-vercel_app/app/api/exchange-rate/route.ts
-```
-
-规则：
-
-- 正常时自动显示 ECB 来源日期和 CNY/USD 汇率。
-- 页面输入框允许人工覆盖。
-- 接口失败时回退 `vercel_app/data/rate_config.json` 中的默认值。
+ECB 参考汇率接口位于 `vercel_app/app/api/exchange-rate/route.ts`，供运维健康检查查看。
 
 ### 5. 更新网页
 
@@ -146,7 +138,7 @@ npm run dev
 - IP / IE 协议价日期已更新。
 - 旺季附加费日期已更新。
 - 燃油费适用周、官网燃油费和 +3% 后工具值正确。
-- 汇率日期和汇率值显示正常。
+- 默认汇率 6.5，手改之后即时更新 USD 金额。
 - `Need Review` 项不会假装报价成功。
 - 默认美国逻辑仍是美国其他地区 Zone 2。
 - 线上地址可访问：`https://microsensor-fedex.vercel.app/`。

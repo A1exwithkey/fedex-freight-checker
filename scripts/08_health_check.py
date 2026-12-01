@@ -11,9 +11,11 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
 
 
 WORKER_URL = "https://fedex-fuel-surcharge-checker.a1exwithkey.workers.dev/fuel-current"
@@ -84,9 +86,15 @@ def main() -> int:
     worker = fetch_json(WORKER_URL)
     config = fetch_json(GITHUB_CONFIG_URL)
     site_html = fetch_text(SITE_URL)
-    exchange = fetch_json(EXCHANGE_URL)
+    try:
+        exchange = fetch_json(EXCHANGE_URL)
+        reference_status = exchange.get("status")
+    except (ValueError, OSError, RuntimeError):
+        exchange = {}
+        reference_status = "UNAVAILABLE"
 
-    worker_week = worker.get("fedex_apply_week", {}).get("label")
+    worker_period = worker.get("fedex_apply_week") or {}
+    worker_week = worker_period.get("label")
     worker_fedex = worker.get("fedex_fuel_rate_percent")
     worker_tool = worker.get("tool_fuel_rate_percent")
 
@@ -101,6 +109,12 @@ def main() -> int:
             f"status={worker.get('status')}, cache={worker.get('cache_status')}",
         )
     )
+    today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+    results.append(CheckResult(
+        "fuel_week_current",
+        str(worker_period.get("start_date") or "") <= today <= str(worker_period.get("end_date") or ""),
+        f"beijing_date={today}, worker_week={worker_week}",
+    ))
     results.append(
         CheckResult(
             "worker_vs_github_config",
@@ -128,12 +142,11 @@ def main() -> int:
         )
     )
 
-    exchange_rate = exchange.get("exchange_rate_cny_per_usd")
     results.append(
         CheckResult(
-            "exchange_api",
-            exchange.get("status") == "OK" and isinstance(exchange_rate, (int, float)),
-            f"status={exchange.get('status')}, source_date={exchange.get('source_date')}, rate={exchange_rate}",
+            "calculator_exchange_default",
+            bool(re.search(r'<input\b(?=[^>]*aria-label="汇率 USD/CNY")(?=[^>]*\bvalue="6\.5")[^>]*>', site_html)),
+            "expected initial exchange rate: 1 USD = 6.5 CNY",
         )
     )
 
@@ -153,7 +166,8 @@ def main() -> int:
         "fuel_week": worker_week,
         "fedex_fuel_rate": percent(worker_fedex),
         "tool_fuel_rate": percent(worker_tool),
-        "exchange_source_date": exchange.get("source_date"),
+        "ecb_reference_status": reference_status,
+        "ecb_reference_date": exchange.get("source_date"),
         "checks": [item.__dict__ for item in results],
     }
     print(json.dumps(output, ensure_ascii=False, indent=2))

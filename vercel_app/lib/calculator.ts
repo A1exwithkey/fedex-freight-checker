@@ -7,9 +7,10 @@ import type {
   QuoteResult,
   ServiceType
 } from "./types";
+import { seasonalRateFor } from "./seasonal-surcharge";
 
 export const DEFAULT_MARKUP = 1.1;
-export const DEFAULT_EXCHANGE_RATE = 6.8;
+export const DEFAULT_EXCHANGE_RATE = 6.5;
 export const DEFAULT_COUNTRY_LABEL = "United States - Other Areas (美国其他地区)";
 export const DEFAULT_SERVICE_TYPE: ServiceType = "IP";
 
@@ -28,7 +29,13 @@ export function lookupCountry(countryInput: string, aliases: AliasRow[]): AliasR
   if (!key) {
     return null;
   }
-  return aliases.find((row) => row.alias_normalized === key) ?? null;
+  const matches = aliases.filter((row) => row.alias_normalized === key);
+  const declaredDefault = matches.find((row) => row.match_note.startsWith("Manual default:"));
+  if (declaredDefault) return declaredDefault;
+
+  const first = matches[0];
+  return first && matches.every((row) => row.ip_zone === first.ip_zone &&
+    row.canonical_country_region === first.canonical_country_region) ? first : null;
 }
 
 function numeric(value: number | string | null | undefined): number | null {
@@ -48,6 +55,15 @@ function calculateBase(
   fixedRates: FixedRateRow[],
   perKgRates: PerKgRateRow[]
 ): Pick<QuoteResult, "baseCny" | "rateType" | "lookupWeight" | "perKgRateCny" | "baseFreightNote"> {
+  if (!Number.isFinite(weightKg) || weightKg <= 0) {
+    return {
+      baseCny: null,
+      rateType: "Need Review",
+      lookupWeight: null,
+      perKgRateCny: null,
+      baseFreightNote: "请输入大于 0 的实际重量"
+    };
+  }
   if (!zone || zone === "Need Review") {
     return {
       baseCny: null,
@@ -93,7 +109,7 @@ function calculateBase(
       rateType: "Need Review",
       lookupWeight: weightKg,
       perKgRateCny: null,
-      baseFreightNote: `实际重量 ${weightKg.toFixed(2)}kg 未匹配`
+      baseFreightNote: `实际重量 ${weightKg.toFixed(2)} kg 未落在协议费率档位，请人工复核`
     };
   }
   const perKgRate = Number(matched.rate_cny_per_kg);
@@ -110,7 +126,7 @@ export function calculateQuote(data: FedExData, input: QuoteInput): QuoteResult 
   const serviceRates = data.rates[input.serviceType];
   const serviceLabel = serviceRates?.label ?? input.serviceType;
   const country = lookupCountry(input.countryInput, data.country_alias);
-  if (!country) {
+  if (!country || !serviceRates) {
     return {
       status: "Need Review",
       serviceType: input.serviceType,
@@ -123,7 +139,7 @@ export function calculateQuote(data: FedExData, input: QuoteInput): QuoteResult 
       lookupWeight: null,
       rateType: "Need Review",
       perKgRateCny: null,
-      baseFreightNote: "国家/地区未匹配",
+      baseFreightNote: country ? "服务费率未配置" : "国家/地区未匹配",
       baseCny: null,
       demandSurchargeCny: null,
       fuelCny: null,
@@ -132,28 +148,31 @@ export function calculateQuote(data: FedExData, input: QuoteInput): QuoteResult 
     };
   }
 
-  const serviceDemandRate =
-    input.serviceType === "IE"
-      ? country.demand_ie_rate_cny_per_kg ?? country.demand_rate_cny_per_kg
-      : country.demand_ip_rate_cny_per_kg ?? country.demand_rate_cny_per_kg;
-  const demandRate = numeric(serviceDemandRate);
+  const asOfDate = input.asOfDate ?? new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit"
+  }).format(new Date());
+  const seasonal = seasonalRateFor(country, input.serviceType, asOfDate);
+  const demandRate = numeric(seasonal.rate);
   const demandMinimum = numeric(country.demand_minimum_cny);
   const ipZone = String(country.ip_zone);
   const matchedCountry = String(country.canonical_country_region);
   const demandRegion =
-    country.demand_review_status === "OK" ? String(country.demand_region_cn) : "Need Review";
+    country.demand_review_status === "OK" ? String(seasonal.region) : "Need Review";
   const base = calculateBase(
     input.weightKg,
     ipZone,
     serviceRates.fixed_0_20_5kg,
     serviceRates.perkg_21kg_plus
   );
+  const validParameters = Number.isFinite(input.fuelRate) && input.fuelRate >= 0 &&
+    Number.isFinite(input.markup) && input.markup >= 1;
 
   if (
     country.demand_review_status !== "OK" ||
     demandRate === null ||
     demandMinimum === null ||
-    base.baseCny === null
+    base.baseCny === null ||
+    !validParameters
   ) {
     return {
       status: "Need Review",
@@ -167,7 +186,9 @@ export function calculateQuote(data: FedExData, input: QuoteInput): QuoteResult 
       lookupWeight: base.lookupWeight,
       rateType: base.rateType,
       perKgRateCny: base.perKgRateCny,
-      baseFreightNote: base.baseFreightNote,
+      baseFreightNote: base.baseCny === null ? base.baseFreightNote
+        : !validParameters ? "燃油附加费率和额外冗余必须为有效的非负数"
+        : "旺季附加费需人工复核",
       baseCny: base.baseCny,
       demandSurchargeCny: null,
       fuelCny: null,
@@ -180,10 +201,12 @@ export function calculateQuote(data: FedExData, input: QuoteInput): QuoteResult 
   const freightBeforeFuel = base.baseCny + demandSurchargeCny;
   const fuelCny = freightBeforeFuel * input.fuelRate;
   const finalCny = (freightBeforeFuel + fuelCny) * input.markup;
-  const finalUsd = finalCny / input.exchangeRate;
+  const usd = input.exchangeRate > 0 && Number.isFinite(input.exchangeRate)
+    ? finalCny / input.exchangeRate : NaN;
+  const finalUsd = Number.isFinite(usd) ? usd : null;
 
   return {
-    status: "OK",
+    status: finalUsd === null ? "Need Review" : "OK",
     serviceType: input.serviceType,
     serviceLabel,
     matchedCountry,
@@ -197,8 +220,8 @@ export function calculateQuote(data: FedExData, input: QuoteInput): QuoteResult 
     baseFreightNote: base.baseFreightNote,
     baseCny: base.baseCny,
     demandSurchargeCny,
-    fuelCny,
-    finalCny,
+    fuelCny: Number.isFinite(fuelCny) ? fuelCny : null,
+    finalCny: Number.isFinite(finalCny) ? finalCny : null,
     finalUsd
   };
 }

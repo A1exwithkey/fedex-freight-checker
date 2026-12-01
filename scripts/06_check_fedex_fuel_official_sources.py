@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import urllib.error
 import urllib.request
@@ -175,56 +174,12 @@ def build_payload(buffer_rate: float) -> dict[str, Any]:
     return payload
 
 
-def build_message(payload: dict[str, Any]) -> str:
-    lines = [
-        "FedEx 燃油费自动检查",
-        "",
-        f"状态：{payload['status']}",
-        f"EIA 周价格：${payload['latest_eia_price']['usgc_price_usd_per_gallon']:.3f}"
-        if payload.get("latest_eia_price")
-        else "EIA 周价格：未识别",
-        f"EIA 周结束日：{payload['latest_eia_price']['week_end_date']}"
-        if payload.get("latest_eia_price")
-        else "EIA 周结束日：未识别",
-    ]
-    if payload.get("fedex_apply_week"):
-        lines.append(f"FedEx 适用周：{payload['fedex_apply_week']['label']}")
-    if payload.get("matched_fedex_table_row"):
-        row = payload["matched_fedex_table_row"]
-        lines.append(f"FedEx 区间：${row['min_usd']:.2f} - ${row['max_usd']:.2f}")
-    if payload.get("fedex_fuel_rate_percent") is not None:
-        lines.append(f"官网燃油费：{payload['fedex_fuel_rate_percent']:.2f}%")
-        lines.append(f"工具建议值：{payload['tool_fuel_rate_percent']:.2f}%（官网 +3%冗余）")
-    lines.append(f"FedEx 表版本：{payload['sources']['fedex_fuel_table_effective']}")
-    lines.append("说明：结果仍建议人工确认后再更新正式报价。")
-    return "\n".join(lines)
-
-
-def send_telegram(message: str) -> dict[str, Any]:
-    token = os.environ.get("TELEGRAM_BOT_TOKEN")
-    chat_id = os.environ.get("TELEGRAM_CHAT_ID")
-    if not token or not chat_id:
-        return {"skipped": True, "reason": "TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID is not set."}
-    url = f"https://api.telegram.org/bot{token}/sendMessage"
-    data = json.dumps({"chat_id": chat_id, "text": message, "disable_web_page_preview": True}).encode("utf-8")
-    request = urllib.request.Request(url, data=data, headers={"content-type": "application/json"}, method="POST")
-    try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            body = response.read().decode("utf-8", errors="replace")
-            return {"ok": 200 <= response.status < 300, "status": response.status, "body_sample": body[:300]}
-    except urllib.error.URLError as exc:
-        return {"ok": False, "error": str(exc)}
-
-
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--buffer-rate", type=float, default=DEFAULT_BUFFER_RATE)
-    parser.add_argument("--notify", action="store_true")
     args = parser.parse_args()
 
     payload = build_payload(args.buffer_rate)
-    if args.notify:
-        payload["telegram"] = send_telegram(build_message(payload))
     print(json.dumps(payload, ensure_ascii=False, indent=2))
 
 

@@ -86,6 +86,7 @@ export type FuelScheduleItem = {
 };
 
 export type QuoteInput = {
+  asOfDate?: string;
   serviceType: ServiceType;
   countryInput: string;
   weightKg: number;

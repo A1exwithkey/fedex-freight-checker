@@ -115,7 +115,7 @@ vercel_app/supabase_usage_stats.sql
 2. 套用 FedEx APAC 燃油表。
 3. 更新 `vercel_app/data/rate_config.json`。
 4. GitHub commit 触发 Vercel 自动部署。
-5. Telegram 发送通知。
+5. Cloudflare 日志记录执行结果。
 
 详见：
 
@@ -138,7 +138,7 @@ cloudflare/fuel-surcharge-worker/README.md
 
 - `npm run smoke` 通过。
 - `npm run build` 通过。
-- 首页版本、协议价日期、旺季附加费日期、燃油适用周、汇率日期正确。
+- 首页版本、协议价日期、旺季附加费日期、燃油适用周、默认汇率 6.5 正确。
 - 目的地下拉和手输都能工作。
 - 修改重量后 IP / IE 同屏报价更新。
 - 页面底部统计可读。

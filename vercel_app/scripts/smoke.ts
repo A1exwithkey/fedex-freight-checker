@@ -1,30 +1,17 @@
 import fedexData from "../data/fedex_ip_ie_data.json";
+import assert from "node:assert/strict";
 import rateConfig from "../data/rate_config.json";
-import { DEFAULT_EXCHANGE_RATE, DEFAULT_MARKUP, calculateQuote } from "../lib/calculator";
+import { DEFAULT_EXCHANGE_RATE, DEFAULT_MARKUP, calculateQuote, lookupCountry } from "../lib/calculator";
+import { seasonalEffectiveDate } from "../lib/seasonal-surcharge";
 import type { FedExData, RateConfig, ServiceType } from "../lib/types";
 
 const data = fedexData as FedExData;
 const config = rateConfig as RateConfig;
 
-function todayIso(): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit"
-  }).format(new Date());
-}
-
-function activeFuelRate(rateConfig: RateConfig): number {
-  const today = todayIso();
-  const scheduled = rateConfig.fuel_schedule
-    ?.filter((item) => item.start_date <= today)
-    .sort((a, b) => a.start_date.localeCompare(b.start_date))
-    .at(-1);
-  return scheduled?.default_fuel_rate ?? rateConfig.default_fuel_rate;
-}
+const fixtureFuelRate = 0.52;
 
 const cases: Array<{
+  asOfDate?: string;
   serviceType: ServiceType;
   countryInput: string;
   weightKg: number;
@@ -33,12 +20,15 @@ const cases: Array<{
   expectedDemandCny: number;
   expectedFinalUsd?: number;
 }> = [
-  { serviceType: "IP", countryInput: "USA", weightKg: 10, expectedZone: "2", expectedBaseCny: 812.56, expectedDemandCny: 139, expectedFinalUsd: 233.97 },
-  { serviceType: "IE", countryInput: "USA", weightKg: 10, expectedZone: "2", expectedBaseCny: 805.59, expectedDemandCny: 84, expectedFinalUsd: 218.73 },
+  { serviceType: "IP", countryInput: "USA", weightKg: 10, expectedZone: "2", expectedBaseCny: 812.56, expectedDemandCny: 139, expectedFinalUsd: 244.77 },
+  { serviceType: "IE", countryInput: "USA", weightKg: 10, expectedZone: "2", expectedBaseCny: 805.59, expectedDemandCny: 84, expectedFinalUsd: 228.83 },
   { serviceType: "IE", countryInput: "United Kingdom", weightKg: 10, expectedZone: "K", expectedBaseCny: 502.03, expectedDemandCny: 125 },
   { serviceType: "IE", countryInput: "South Korea", weightKg: 25, expectedZone: "Z", expectedBaseCny: 571.5, expectedDemandCny: 32.5 },
   { serviceType: "IP", countryInput: "Australia", weightKg: 10, expectedZone: "U", expectedDemandCny: 35 },
   { serviceType: "IE", countryInput: "Fiji", weightKg: 10, expectedZone: "G", expectedDemandCny: 35 },
+  { asOfDate: "2026-09-20", serviceType: "IE", countryInput: "Fiji", weightKg: 10, expectedZone: "G", expectedDemandCny: 13 },
+  { asOfDate: "2026-09-20", serviceType: "IE", countryInput: "United Kingdom", weightKg: 10, expectedZone: "K", expectedDemandCny: 80 },
+  { asOfDate: "2026-09-20", serviceType: "IP", countryInput: "India", weightKg: 0.5, expectedZone: "O", expectedDemandCny: 0 },
   { serviceType: "IP", countryInput: "India", weightKg: 0.5, expectedZone: "O", expectedDemandCny: 1.8 },
   { serviceType: "IP", countryInput: "Japan", weightKg: 10, expectedZone: "P", expectedDemandCny: 21 },
   { serviceType: "IP", countryInput: "Malaysia", weightKg: 10, expectedZone: "Q", expectedDemandCny: 13 },
@@ -47,10 +37,11 @@ const cases: Array<{
 
 const outputs = cases.map((testCase) => {
   const result = calculateQuote(data, {
+    asOfDate: testCase.asOfDate ?? "2026-09-21",
     serviceType: testCase.serviceType,
     countryInput: testCase.countryInput,
     weightKg: testCase.weightKg,
-    fuelRate: activeFuelRate(config),
+    fuelRate: fixtureFuelRate,
     markup: DEFAULT_MARKUP,
     exchangeRate: DEFAULT_EXCHANGE_RATE
   });
@@ -93,4 +84,47 @@ const outputs = cases.map((testCase) => {
   };
 });
 
+if (seasonalEffectiveDate("2026-09-20") !== "2026-09-02" || seasonalEffectiveDate("2026-09-21") !== "2026-09-21") {
+  throw new Error("Seasonal surcharge effective-date boundary failed");
+}
+
 console.log(JSON.stringify(outputs, null, 2));
+
+assert.equal(config.default_exchange_rate, 6.5);
+assert.equal(DEFAULT_EXCHANGE_RATE, 6.5);
+assert.equal(lookupCountry("U.S.", [...data.country_alias].reverse())?.ip_zone, "2");
+for (const serviceType of ["IP", "IE"] as const) {
+  const quote = (overrides: Partial<Parameters<typeof calculateQuote>[1]> = {}) =>
+    calculateQuote(data, {
+      asOfDate: "2026-09-21", serviceType, countryInput: "USA", weightKg: 10,
+      fuelRate: fixtureFuelRate, markup: DEFAULT_MARKUP, exchangeRate: 6.5, ...overrides
+    });
+  const baseline = quote();
+  const converted = quote({ exchangeRate: 7 });
+  for (const key of ["baseCny", "demandSurchargeCny", "fuelCny", "finalCny"] as const) {
+    assert.equal(converted[key], baseline[key]);
+  }
+  assert.equal(converted.finalUsd, converted.finalCny! / 7);
+  for (const exchangeRate of [0, -1, NaN, Infinity]) {
+    const invalid = quote({ exchangeRate });
+    assert.equal(invalid.status, "Need Review");
+    assert.equal(invalid.finalUsd, null);
+    assert.equal(invalid.finalCny, baseline.finalCny);
+  }
+  for (const weightKg of [0, -1, NaN, 20.51, 44.5]) {
+    assert.equal(quote({ weightKg }).status, "Need Review");
+  }
+  for (const weightKg of [20.49, 20.5]) {
+    assert.equal(quote({ weightKg }).lookupWeight, 20.5);
+  }
+  for (const weightKg of [21, 44, 45, 68]) {
+    const result = quote({ weightKg });
+    assert.ok(result.perKgRateCny !== null);
+    assert.equal(result.baseCny, result.perKgRateCny * weightKg);
+  }
+  assert.equal(quote({ countryInput: "美国西部" }).ipZone, "1");
+  assert.equal(quote({ countryInput: "unmapped destination" }).status, "Need Review");
+  assert.equal(quote({ fuelRate: -0.01 }).status, "Need Review");
+  assert.equal(quote({ markup: NaN }).status, "Need Review");
+}
+console.log("IP/IE exchange, invalid inputs, aliases and weight boundaries passed.");

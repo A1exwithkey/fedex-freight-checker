@@ -1,152 +1,29 @@
 # FedEx Fuel Surcharge Worker
 
-这个 Cloudflare Worker 用于定时检查 FedEx 中国燃油费。它读取 EIA 官方 USGC 周价格，套用 FedEx APAC 燃油附加费表；如果结果可靠且网页配置需要更新，就自动提交 `vercel_app/data/rate_config.json`，再发 Telegram 通知。
+Worker 读取 [EIA USGC 航空燃油周价格](https://www.eia.gov/dnav/pet/hist/LeafHandler.ashx?f=W&n=PET&s=EER_EPJK_PF4_RGC_DPG)，套用 FedEx APAC 燃油表，并加上 3 个百分点的工具冗余。当结果覆盖北京时间当前周且配置有变化时，Worker 将 `vercel_app/data/rate_config.json` 提交到 GitHub，由 Vercel 部署。页面使用打包配置。
 
-## 口径
+## 定时和故障
 
-- EIA 来源：`https://www.eia.gov/dnav/pet/hist/LeafHandler.ashx?f=W&n=PET&s=EER_EPJK_PF4_RGC_DPG`
-- FedEx 表来源：`https://www.fedex.com/content/dam/fedex/international/rates/fedex-fuel-table-may-2026-apac.pdf`
-- 工具燃油费：FedEx 官方燃油费 + 3% 冗余。
-- 网页读取 GitHub 仓库里的 `vercel_app/data/rate_config.json`。
-- 用户打开网页时不会触发 EIA 或 FedEx 实时抓取。
-- GitHub 出现新 commit 后，Vercel 自动部署。
-- 抓取或匹配失败时发 `NEED_REVIEW`，不更新 GitHub 配置。
+- Cloudflare Cron 使用 UTC，对应北京时间周一 08:00、10:00、12:00。配置见 `wrangler.toml`。
+- GitHub Actions watchdog 读取公开 `/fuel-current`。补查时间为北京时间周一 08:20、12:20，周四及周五 08:20，以便在源数据延迟后恢复。
+- 缺少当前周、EIA 请求失败或燃油表无法匹配时，Worker 报 `NEED_REVIEW`，保留最近有效部署。故障可查 Cloudflare 日志和 GitHub Actions。页面在配置过期时显示复核提示。
+- 成功结果缓存最多约 6 小时，超过适用周时立即视作失效。重复发布相同结果不会产生新提交。
 
-## 定时
+## 接口
 
-Cloudflare Cron 使用 UTC。本项目是主发布链路，设置为：
+| 方法与路径 | 用途 |
+| --- | --- |
+| `GET /fuel-current` | 公开查看计算结果和适用周期 |
+| `GET /check` | 直接检查 EIA 和费率表 |
+| `POST /refresh-fuel-current` | 刷新有效结果缓存 |
+| `POST /publish-fuel-config` | 检查并在需要时发布 GitHub 配置 |
 
-- `0 0 * * 1`：北京时间周一 08:00
-- `0 2 * * 1`：北京时间周一 10:00
-- `0 4 * * 1`：北京时间周一 12:00
+除公开接口外，使用 `Authorization: Bearer <MANUAL_CHECK_TOKEN>`。发布接口返回 `github_update`，跳过或失败时返回非 2xx。
 
-每次 Cron 都会读取 EIA、计算当前 FedEx 燃油费，并在 `rate_config.json` 需要变化时直接提交 GitHub。更新逻辑是幂等的，当前周已更新时不会重复提交。
+## 配置与发布
 
-GitHub Actions watchdog 仅作为独立平台兜底：
-
-- `20 0 * * 1`：北京时间周一 08:20
-- `20 4 * * 1`：北京时间周一 12:20
-
-watchdog 会读取公开 `/fuel-current`，必要时更新 `vercel_app/data/rate_config.json` 并提交 GitHub。
-
-## 环境变量和密钥
-
-`wrangler.toml` 中的普通变量：
-
-- `FUEL_BUFFER_RATE`，当前为 `0.03`
-
-需要用 Cloudflare Secret 配置，不能写进代码：
-
-- `TELEGRAM_BOT_TOKEN`
-- `TELEGRAM_CHAT_ID`
-- `MANUAL_CHECK_TOKEN`
-- `GITHUB_TOKEN`
-
-`GITHUB_TOKEN` 只需要能写入当前仓库 Contents 的权限，用于更新：
-
-```text
-vercel_app/data/rate_config.json
-```
-
-可选普通变量：
-
-- `GITHUB_OWNER`，默认 `A1exwithkey`
-- `GITHUB_REPO`，默认 `fedex-freight-checker`
-- `GITHUB_BRANCH`，默认 `main`
-
-## 部署
-
-```bash
-cd cloudflare/fuel-surcharge-worker
-npx wrangler secret put TELEGRAM_BOT_TOKEN
-npx wrangler secret put TELEGRAM_CHAT_ID
-npx wrangler secret put MANUAL_CHECK_TOKEN
-npx wrangler secret put GITHUB_TOKEN
-npx wrangler deploy
-```
-
-## 手动测试
-
-部署后访问：
-
-```text
-https://<worker-url>/check?key=<MANUAL_CHECK_TOKEN>
-```
-
-需要同时发 Telegram：
-
-```text
-https://<worker-url>/check?notify=1&key=<MANUAL_CHECK_TOKEN>
-```
-
-公开燃油费检查接口：
-
-```text
-https://<worker-url>/fuel-current
-```
-
-这个接口不需要密钥，只返回公开燃油费计算结果。接口优先读 Cloudflare Cache，缓存约 6 小时；正常情况下不会因为用户打开网页而重新抓取 EIA。缓存键带版本号，避免部署后继续读到旧燃油冗余口径。
-
-手动刷新缓存：
-
-```text
-https://<worker-url>/refresh-fuel-current?key=<MANUAL_CHECK_TOKEN>
-```
-
-手动发布到 GitHub 并通知 Telegram：
-
-```text
-https://<worker-url>/publish-fuel-config?notify=1&key=<MANUAL_CHECK_TOKEN>
-```
-
-这个接口会读取 EIA、计算燃油费、检查 GitHub 当前 `rate_config.json`，只有值变化时才提交新 commit。
-
-返回里重点看：
-
-- `status`
-- `latest_eia_price`
-- `newest_eia_price`
-- `matched_fedex_table_row`
-- `fedex_fuel_rate_percent`
-- `tool_fuel_rate_percent`
-- `github_update`
-
-如果 `status` 是 `NEED_REVIEW`，说明没有可靠识别当前燃油费，不要更新正式报价。
-
-## Telegram 命令
-
-先在 BotFather 里设置命令：
-
-```text
-check - 立即检查FedEx燃油费
-status - 查看当前燃油费状态
-stats - 查看访问和试算次数
-help - 查看使用说明
-```
-
-然后部署新版 Worker，访问：
-
-```text
-https://<worker-url>/set-telegram-webhook?key=<MANUAL_CHECK_TOKEN>
-```
-
-确认 webhook：
-
-```text
-https://<worker-url>/telegram-webhook-info?key=<MANUAL_CHECK_TOKEN>
-```
-
-当前命令：
-
-- `/check`：立即读取 EIA 周价格并套 FedEx 表，回复燃油费。
-- `/status`：返回当前燃油费状态。
-- `/stats`：说明当前访问和试算统计由 Vercel API 写入 Supabase；Worker 不直接读取 Supabase。
-- `/help`：返回命令说明。
-
-## 验收标准
-
-- `/check` 返回 `OK`。
-- `/publish-fuel-config` 在有变化时能提交 GitHub。
-- Telegram 能收到检查结果。
-- Vercel 因 GitHub commit 自动部署。
-- 网页顶部燃油适用周和费率显示正确。
+- `GITHUB_TOKEN` 用于当前仓库 Contents 读写，`MANUAL_CHECK_TOKEN` 用于管理接口。两者在 Worker Secrets 管理。
+- 可选变量为 `GITHUB_OWNER`、`GITHUB_REPO`、`GITHUB_BRANCH`。燃油冗余 `FUEL_BUFFER_RATE` 由 `wrangler.toml` 配置。
+- 首次发布前运行 `node --test cloudflare/fuel-surcharge-worker/src/index.test.mjs`（从仓库根目录）。
+- 从本目录用已授权的 Wrangler 部署后，复核 Cron、`/fuel-current` 和 GitHub → Vercel 链路。
+- 从旧版升级时，确认旧 Webhook 路径已返回 404。若旧 Bot 只用于 FedEx，可解绑指向此 Worker 的 Webhook，并清理本 Worker 的 `TELEGRAM_BOT_TOKEN` 与 `TELEGRAM_CHAT_ID`。共享 Bot 先核对实际归属。

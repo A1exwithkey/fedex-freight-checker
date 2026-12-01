@@ -2,8 +2,8 @@ name: FedEx fuel watchdog
 
 on:
   schedule:
-    # UTC schedules. These are Monday 08:20 and 12:20 in Asia/Shanghai.
-    - cron: "20 0 * * 1"
+    # Monday 08:20 and 12:20 Beijing, plus Thursday/Friday 08:20 for late source data.
+    - cron: "20 0 * * 1,4,5"
     - cron: "20 4 * * 1"
   workflow_dispatch:
 

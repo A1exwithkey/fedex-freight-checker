@@ -1,11 +1,11 @@
 :root {
-  --canvas: #fefefe;
+  --canvas: #ffffff;
   --surface: #ffffff;
-  --text: #171717;
-  --secondary: #666666;
-  --tertiary: #8a8a8a;
-  --line: #e5e7eb;
-  --line-strong: #dddddd;
+  --text: #1d1d1f;
+  --secondary: #6e6e73;
+  --tertiary: #86868b;
+  --line: #e9e9ee;
+  --line-strong: #e0e0e6;
   --ip: #2f5bff;
   --ip-soft: #edf2ff;
   --ie: #119c63;
@@ -19,16 +19,17 @@
 }
 
 html {
-  background: var(--canvas);
+  background: #f5f5f7;
 }
 
 body {
   margin: 0;
-  background: var(--canvas);
+  background: #f5f5f7;
   color: var(--text);
-  font-family: Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif;
   font-size: 14px;
   letter-spacing: 0;
+  -webkit-font-smoothing: antialiased;
 }
 
 button,
@@ -38,6 +39,7 @@ textarea {
   color: inherit;
   font: inherit;
   letter-spacing: 0;
+  -webkit-font-smoothing: antialiased;
 }
 
 button,
@@ -66,7 +68,18 @@ summary:focus-visible {
   width: min(100%, 1200px);
   min-height: 100dvh;
   margin: 0 auto;
-  padding: 0 32px 24px;
+  padding: 0 32px 40px;
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  margin: 0 -32px 28px;
+  padding: 0 32px;
+  background: rgba(255, 255, 255, 0.82);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
 }
 
 .topbar {
@@ -138,9 +151,9 @@ summary:focus-visible {
   overflow-y: auto;
   padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 12px;
   background: var(--surface);
-  box-shadow: 0 12px 30px rgba(23, 23, 23, 0.08);
+  box-shadow: 0 24px 60px rgba(29, 29, 31, 0.12);
   color: var(--secondary);
   line-height: 1.6;
   white-space: normal;
@@ -216,7 +229,7 @@ summary:focus-visible {
   resize: vertical;
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 12px;
   background: var(--surface);
 }
 
@@ -233,26 +246,33 @@ summary:focus-visible {
 .quote-workbench {
   display: grid;
   grid-template-columns: minmax(290px, 0.72fr) minmax(0, 1.65fr);
+  gap: 20px;
+  align-items: start;
   min-height: 0;
 }
 
 .quote-input-panel {
   min-width: 0;
-  padding: 32px 28px 32px 0;
+  padding: 28px;
+  background: var(--surface);
+  border-radius: 18px;
+  box-shadow: 0 1px 2px rgba(29, 29, 31, 0.04), 0 12px 32px rgba(29, 29, 31, 0.05);
 }
 
 .comparison-panel {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  padding: 32px 0 32px 32px;
-  border-left: 1px solid var(--line-strong);
+  padding: 28px;
+  background: var(--surface);
+  border-radius: 18px;
+  box-shadow: 0 1px 2px rgba(29, 29, 31, 0.04), 0 12px 32px rgba(29, 29, 31, 0.05);
 }
 
 .input-section {
   padding: 0 0 23px;
   margin: 0 0 23px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
 }
 
 .input-section:last-child {
@@ -266,6 +286,7 @@ summary:focus-visible {
   margin: 0 0 16px;
   font-size: 15px;
   font-weight: 600;
+  letter-spacing: -0.01em;
   line-height: 1.3;
 }
 
@@ -287,7 +308,7 @@ summary:focus-visible {
   height: 40px;
   padding: 0 12px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 12px;
   background: var(--surface);
 }
 
@@ -347,7 +368,7 @@ summary:focus-visible {
   height: 48px;
   padding: 0 12px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 12px;
   background: var(--surface);
 }
 
@@ -379,7 +400,7 @@ summary:focus-visible {
 .weight-presets button {
   height: 30px;
   border: 1px solid #d7dbe1;
-  border-radius: 6px;
+  border-radius: 999px;
   background: var(--surface);
   font-variant-numeric: tabular-nums;
 }
@@ -415,7 +436,7 @@ summary:focus-visible {
   display: grid;
   align-items: center;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 12px;
   background: var(--surface);
 }
 
@@ -558,6 +579,7 @@ summary:focus-visible {
   color: var(--text);
   font-size: clamp(42px, 3.5vw, 56px);
   font-weight: 600;
+  letter-spacing: -0.02em;
   line-height: 1;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -597,6 +619,11 @@ summary:focus-visible {
   min-height: 50px;
   flex: 1 1 0;
   border-bottom: 1px solid var(--line);
+}
+
+.comparison-grid {
+  border-radius: 12px;
+  overflow: hidden;
 }
 
 .fee-table-head {
@@ -735,6 +762,11 @@ summary:focus-visible {
     padding-inline: 28px;
   }
 
+  .topbar {
+    margin-inline: -28px;
+    padding-inline: 28px;
+  }
+
   .quote-workbench {
     grid-template-columns: minmax(280px, 0.78fr) minmax(0, 1.45fr);
   }
@@ -812,6 +844,8 @@ summary:focus-visible {
 
   .topbar {
     display: block;
+    margin-inline: -16px;
+    padding-inline: 16px;
   }
 
   .topbar h1 {
@@ -821,6 +855,16 @@ summary:focus-visible {
   .header-actions {
     justify-content: flex-start;
     margin-top: 21px;
+    position: relative;
+  }
+
+  .header-actions details {
+    position: static;
+  }
+
+  .header-actions .popover {
+    left: 0;
+    right: auto;
   }
 
   .quote-input-panel,
@@ -868,8 +912,8 @@ summary:focus-visible {
 
   .fee-table-head,
   .fee-row {
-    grid-template-columns: minmax(120px, 1.2fr) minmax(88px, 1fr) minmax(88px, 1fr);
-    gap: 12px;
+    grid-template-columns: minmax(0, 1.2fr) repeat(2, minmax(0, 1fr));
+    gap: 8px;
   }
 
   .fee-row.total span:not(:first-child) {
@@ -894,6 +938,16 @@ summary:focus-visible {
   }
 
   .reference-list .audit-row {
-    grid-template-columns: minmax(100px, 0.8fr) minmax(150px, 1.2fr);
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
   }
+}
+.quote-warning {
+  margin: 8px 0;
+  color: #8a451c;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.compact-input:has(input[aria-invalid="true"]) {
+  border-color: #a34c32;
 }

@@ -1,5 +1,7 @@
 # Calculation Rules
 
+本文记录早期 IP Excel 规则。当前 Vercel 网页同时支持中国大陆出口 IP / IE，使用 `vercel_app/lib/calculator.ts` 和 `vercel_app/data/`，默认汇率 6.5。协议价表无法覆盖的重量区间交由人工复核。
+
 ## 服务范围
 
 只计算中国 FedEx 国际出口 IP 包裹。

@@ -8,12 +8,12 @@
 | --- | --- | --- |
 | 网页版本 | UI v3.3 / 2026-09-15 | `vercel_app/data/rate_config.json` |
 | IP / IE 协议价 | 2026-01-05 | `vercel_app/data/fedex_ip_ie_data.json` |
-| 旺季附加费 | 2026-09-21 | `vercel_app/data/fedex_ip_ie_data.json` |
+| 旺季附加费 | 本地代码按北京时间切换：2026-09-21 前使用 2026-09-02 版，之后使用 2026-09-21 版；未部署 | `vercel_app/lib/seasonal-surcharge.ts` + `vercel_app/data/fedex_ip_ie_data.json` |
 | 燃油适用周 | 2026-09-14 至 2026-09-20 | `vercel_app/data/rate_config.json` |
 | FedEx 燃油费 | 49.00% | `vercel_app/data/rate_config.json` |
 | 工具燃油费 | 52.00% | `vercel_app/data/rate_config.json` |
 | 燃油冗余 | +3% | `vercel_app/data/rate_config.json` |
-| 汇率 | 运行时读取 ECB，失败回退 6.8 | `vercel_app/app/api/exchange-rate/route.ts` |
+| 汇率 | 核价页默认 6.5，可手动调整。ECB 为独立参考 | `vercel_app/data/rate_config.json` |
 
 ## 生产数据文件
 
@@ -68,7 +68,7 @@ python3 scripts/08_health_check.py
 - Cloudflare Worker 当前燃油周和费率
 - GitHub `rate_config.json` 当前燃油周和费率
 - 线上网页是否显示同样的燃油周和费率
-- 汇率 API 是否可用
+- 核价页默认汇率是否为 6.5
 
 若健康检查失败，按顺序定位：
 
@@ -76,5 +76,5 @@ python3 scripts/08_health_check.py
 Worker 旧 → 燃油算法 / 数据源 / Cron 问题
 Worker 新、GitHub 旧 → Worker → GitHub 发布问题
 GitHub 新、网页旧 → Vercel 自动部署或缓存问题
-汇率旧 → 先看 ECB 原始源是否已发布新日期
+ECB 参考日期旧 → 查看 ECB 原始源是否已发布新日期
 ```
