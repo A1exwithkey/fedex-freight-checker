@@ -1,12 +1,12 @@
 # fedex-freight-checker / 运费核价助手
 
-当前网页界面版本：UI v3.3。费率日期以页面「数据参考」和配置文件为准。
+当前网页界面版本：UI v3.4。费率日期以页面「数据参考」和配置文件为准。
 
 这是一个内部 FedEx 运费快速预估工具。当前生产主线是 Vercel / Next.js 网页版；Excel 和 Streamlit 版本保留为历史验证资产，不再作为线上入口。
 
 ## 当前状态
 
-- 版本：UI v3.3。燃油配置的适用周见 `vercel_app/data/rate_config.json`，生产版本以 Vercel 部署记录为准。
+- 版本：UI v3.4。燃油配置的适用周见 `vercel_app/data/rate_config.json`，生产版本以 Vercel 部署记录为准。
 - 旺季附加费：2026-09-20 及以前按 2026-09-02 版，2026-09-21 起按新版；打开的页面每分钟复查北京时间日期。此前代码构建会直接采用新版；当前线上构建身份未复核，部署并验收前请勿把线上估算视作已按旧费率计算。
 - 是否在用：在用，本机 `PROJECT_INVENTORY.md` 真值表标记为当前线上主线；本地旧仓库 `fedex-freight-checker` 已归档。
 - 入口：主网址 <https://microsensor-fedex.vercel.app/>、备用网址 <https://vercelapp-brown-mu.vercel.app/>。统计可用性取决于部署的 Supabase 环境配置。
@@ -128,7 +128,7 @@ Final USD = (Base Freight CNY + Seasonal Surcharge CNY) × (1 + Fuel Rate) × (1
 
 ## 数据和版本
 
-- 网页版本：UI v3.3。网页配置版本日期见 `rate_config.json` 的 `web_version`。
+- 网页版本：UI v3.4（2026-12-07）。费率配置版本日期见 `rate_config.json` 的 `web_version`。
 - IP / IE 协议价：2026-01-05
 - 旺季附加费：本地代码按北京时间日期选择，2026-09-21 前使用 2026-09-02 版，此后使用 2026-09-21 版
 - 燃油冗余：官网燃油费 + 3%

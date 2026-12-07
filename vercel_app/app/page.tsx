@@ -4,6 +4,7 @@ import { track } from "@vercel/analytics";
 import { useEffect, useMemo, useRef, useState } from "react";
 import fedexData from "../data/fedex_ip_ie_data.json";
 import rateConfig from "../data/rate_config.json";
+import { APP_RELEASE_DATE, APP_VERSION } from "../lib/app-release";
 import {
   DEFAULT_COUNTRY_LABEL,
   DEFAULT_EXCHANGE_RATE,
@@ -190,7 +191,7 @@ export default function Home() {
     <main className="page-shell">
       <header className="topbar">
         <h1>
-          FedEx 运费核价助手 <span className="version-badge">v3.3</span>
+          FedEx 运费核价助手 <span className="version-badge">{APP_VERSION}</span>
         </h1>
         <div className="header-actions">
           <details className="data-reference">
@@ -201,7 +202,7 @@ export default function Home() {
                 {dataOk ? "数据正常" : "部分数据需要复核"}
               </div>
               <div className="reference-list">
-                <AuditRow label="网页版本" value={`v3.3 · ${config.web_version}`} />
+                <AuditRow label="网页版本" value={`${APP_VERSION} · ${APP_RELEASE_DATE}`} />
                 <AuditRow label="IP / IE 协议价" value={config.ip_rate_effective_date} />
                 <AuditRow label="旺季附加费" value={activeSeasonalDate} />
                 <AuditRow label="燃油附加费周期" value={activeFuel.fuel_effective_label} />
@@ -211,13 +212,13 @@ export default function Home() {
                 />
                 <AuditRow label="汇率 USD/CNY" value={exchangeValid ? `1 USD = ${exchangeInput} CNY` : "待输入有效汇率"} />
               </div>
-              <p className="reference-note">0.5–20.5kg 向上取整至 0.5kg 查固定费率；21kg 起按实际重量乘每公斤费率。</p>
+              <p className="reference-note">20.5 kg 及以下按 0.5 kg 向上取整查固定费率；超过 20.5 kg 向上取整至整公斤，再按每公斤费率计费。</p>
             </div>
           </details>
           <details>
             <summary>更新说明</summary>
             <div className="popover update-history">
-              <p><strong>2026-12-07</strong><span>页头加圆角与留白，汇率按 0.1 微调，调整计费重量，燃油费改为周一检查。</span></p>
+              <p><strong>{APP_VERSION} · {APP_RELEASE_DATE}</strong><span>UI 微调；默认汇率设为 6.5；燃油费每周多次检查；修复部分小数重量未向上取整、导致无法匹配计费档的问题。</span></p>
               <p><strong>v3.3 · 2026-08-20</strong><span>更新页面 UI 与数据参考展示。</span></p>
               <p><strong>v3.2 · 2026-06-22</strong><span>补齐项目结构、数据清单和健康检查。</span></p>
               <p><strong>v3.1 · 2026-06-15</strong><span>接入 GitHub / Vercel 自动部署与燃油发布链路。</span></p>

@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import { Analytics } from "@vercel/analytics/next";
+import { APP_VERSION } from "../lib/app-release";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "FedEx 运费核价助手 3.3",
+  title: `FedEx 运费核价助手 ${APP_VERSION}`,
   description: "内部运费快速预估工具"
 };
 
