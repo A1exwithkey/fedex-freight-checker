@@ -66,7 +66,7 @@
 - [ ] 页面底部统计显示访问人数、打开次数、试算次数。
 - [ ] Cloudflare Worker `/fuel-current` 能返回当前燃油状态。
 - [ ] `/fuel-current` 与 Cloudflare Cron 日志可验证当周状态，旧通知入口返回 404。
-- [ ] GitHub Actions `FedEx fuel watchdog` 已启用，按北京时间周一 08:20、12:20 和周四、周五 08:20 补查。
+- [ ] GitHub Actions `FedEx fuel watchdog` 已启用，按北京时间周一 08:20、12:20，以及周四、周五 08:20 补查。
 - [ ] `python3 scripts/08_health_check.py` 返回 `OK`。
 
 ## Excel / 历史资产

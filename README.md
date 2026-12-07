@@ -213,8 +213,8 @@ python3 scripts/08_health_check.py
 
 燃油自动化兜底：
 
-- Cloudflare Worker：北京时间周一 08:00、10:00、12:00 共 3 次尝试自动发布（与 `cloudflare/fuel-surcharge-worker/wrangler.toml` 一致，2026-07-06 V3.4.1 起 2 次增加到 3 次）。
-- GitHub Actions watchdog：北京时间周一 08:20、12:20，以及周四、周五 08:20 检查并兜底同步 `rate_config.json`。
+- Cloudflare Worker：生产 Cron 中的 `1` 在 Cloudflare 表示周日，后台已核实实际为北京时间周日 08:00、10:00、12:00。
+- GitHub Actions watchdog：北京时间周一 08:20、12:20 和周四、周五 08:20 检查并兜底同步 `rate_config.json`。待 Cloudflare 改用 `MON` 且有周一发布记录后，再考虑删减周一 08:20。
 - Cron 计划时间不等于实际成功时间；每周核对 Worker、GitHub Actions、仓库配置和线上部署结果。
 
 ## 当前风险点

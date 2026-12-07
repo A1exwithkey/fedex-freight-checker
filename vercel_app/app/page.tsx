@@ -83,7 +83,7 @@ export default function Home() {
   const [manualCountry, setManualCountry] = useState("");
   const [weightInput, setWeightInput] = useState("10.00");
   const [fuelRateInput, setFuelRateInput] = useState((activeFuel.default_fuel_rate * 100).toFixed(2));
-  const [markup, setMarkup] = useState(DEFAULT_MARKUP);
+  const [redundancyInput, setRedundancyInput] = useState(String(Math.round((DEFAULT_MARKUP - 1) * 100)));
   const [exchangeInput, setExchangeInput] = useState(String(config.default_exchange_rate ?? DEFAULT_EXCHANGE_RATE));
   const [quoteRevision, setQuoteRevision] = useState(0);
   const quoteRevisionRef = useRef(0);
@@ -138,6 +138,10 @@ export default function Home() {
   const countryInput = manualCountry.trim() || selectedCountry;
   const weightKg = Number(weightInput);
   const fuelRate = fuelRateInput.trim() ? Number(fuelRateInput) / 100 : NaN;
+  const redundancy = redundancyInput.trim() ? Number(redundancyInput) : NaN;
+  const redundancyValid = Number.isFinite(redundancy) && redundancy >= 0;
+  const markup = redundancyValid ? 1 + redundancy / 100 : NaN;
+  const fuelValid = Number.isFinite(fuelRate) && fuelRate >= 0;
   const exchangeRate = Number(exchangeInput);
   const exchangeValid = Number.isFinite(exchangeRate) && exchangeRate > 0;
   const fuelExpired = !activeFuel.endDate || activeFuel.endDate < asOfDate;
@@ -233,6 +237,7 @@ export default function Home() {
                 value={selectedCountry}
                 onChange={(event) => {
                   setSelectedCountry(event.target.value);
+                  setManualCountry("");
                   markQuoteChanged();
                 }}
               >
@@ -337,6 +342,7 @@ export default function Home() {
                     min={0}
                     step={0.25}
                     value={fuelRateInput}
+                    aria-invalid={!fuelValid}
                     onBlur={() => {
                       if (Number.isFinite(fuelRate) && fuelRate >= 0) setFuelRateInput((fuelRate * 100).toFixed(2));
                     }}
@@ -356,9 +362,10 @@ export default function Home() {
                     type="number"
                     min={0}
                     step={1}
-                    value={Number(((markup - 1) * 100).toFixed(2))}
-                  onChange={(event) => {
-                      setMarkup(1 + event.target.valueAsNumber / 100);
+                    value={redundancyInput}
+                    aria-invalid={!redundancyValid}
+                    onChange={(event) => {
+                      setRedundancyInput(event.target.value);
                       markQuoteChanged();
                     }}
                   />
@@ -460,12 +467,13 @@ function FeeBreakdown({ results, fuelRate, markup }: { results: QuoteResult[]; f
     ie.baseCny === null || ie.demandSurchargeCny === null || ie.fuelCny === null
       ? null
       : (ie.baseCny + ie.demandSurchargeCny + ie.fuelCny) * (markup - 1);
-  const redundancyPercent = Math.max(0, (markup - 1) * 100);
+  const redundancyLabel = Number.isFinite(markup) ? `额外冗余 ${Number(((markup - 1) * 100).toFixed(2))}%` : "额外冗余";
+  const fuelLabel = Number.isFinite(fuelRate) && fuelRate >= 0 ? `燃油附加费 ${percent(fuelRate)}` : "燃油附加费";
   const rows = [
     { label: "基础运费", ipValue: ip.baseCny, ieValue: ie.baseCny, ipNote: ip.baseFreightNote, ieNote: ie.baseFreightNote },
-    { label: `燃油附加费 ${percent(fuelRate)}`, ipValue: ip.fuelCny, ieValue: ie.fuelCny },
+    { label: fuelLabel, ipValue: ip.fuelCny, ieValue: ie.fuelCny },
     { label: "旺季附加费", ipValue: ip.demandSurchargeCny, ieValue: ie.demandSurchargeCny },
-    { label: `额外冗余 ${redundancyPercent.toFixed(0)}%`, ipValue: ipRedundancy, ieValue: ieRedundancy },
+    { label: redundancyLabel, ipValue: ipRedundancy, ieValue: ieRedundancy },
     { label: "预计总计", ipValue: ip.finalCny, ieValue: ie.finalCny }
   ] as const;
 
