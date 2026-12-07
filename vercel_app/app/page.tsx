@@ -217,6 +217,7 @@ export default function Home() {
           <details>
             <summary>更新说明</summary>
             <div className="popover update-history">
+              <p><strong>2026-12-07</strong><span>页头加圆角与留白，汇率按 0.1 微调，调整计费重量，燃油费改为周一检查。</span></p>
               <p><strong>v3.3 · 2026-08-20</strong><span>更新页面 UI 与数据参考展示。</span></p>
               <p><strong>v3.2 · 2026-06-22</strong><span>补齐项目结构、数据清单和健康检查。</span></p>
               <p><strong>v3.1 · 2026-06-15</strong><span>接入 GitHub / Vercel 自动部署与燃油发布链路。</span></p>
@@ -323,7 +324,7 @@ export default function Home() {
                     aria-label="汇率 USD/CNY"
                     type="number"
                     inputMode="decimal"
-                    step="any"
+                    step={0.1}
                     value={exchangeInput}
                     aria-invalid={!exchangeValid}
                     aria-describedby={exchangeValid ? undefined : "exchange-error"}

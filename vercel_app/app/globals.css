@@ -73,9 +73,10 @@ summary:focus-visible {
 
 .topbar {
   position: sticky;
-  top: 0;
+  top: 12px;
   z-index: 20;
-  margin: 0 0 28px;
+  margin: 12px 0 20px;
+  padding-inline: 28px;
   background: rgba(255, 255, 255, 0.82);
   -webkit-backdrop-filter: saturate(180%) blur(20px);
   backdrop-filter: saturate(180%) blur(20px);
@@ -84,7 +85,8 @@ summary:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 32px;
-  border-bottom: 1px solid var(--line);
+  border: 1px solid var(--line);
+  border-radius: 16px;
 }
 
 .topbar h1 {
@@ -100,6 +102,7 @@ summary:focus-visible {
 
 .version-badge {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   height: 22px;
   padding: 0 9px;
@@ -793,7 +796,7 @@ summary:focus-visible {
 @media (max-width: 900px) {
   .topbar {
     align-items: flex-start;
-    padding: 28px 0;
+    padding: 28px 24px;
   }
 
   .header-actions {
@@ -827,6 +830,7 @@ summary:focus-visible {
 
   .topbar {
     display: block;
+    padding-inline: 16px;
   }
 
   .topbar h1 {
