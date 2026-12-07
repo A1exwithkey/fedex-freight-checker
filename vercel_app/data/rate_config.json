@@ -1,20 +1,12 @@
 {
-  "web_version": "2026-11-30",
+  "web_version": "2026-12-07",
   "ip_rate_effective_date": "2026-01-05",
   "seasonal_surcharge_effective_date": "2026-09-21",
-  "fuel_effective_label": "2026-11-30 至 2026-12-06",
-  "fedex_fuel_rate": 0.4575,
+  "fuel_effective_label": "2026-12-07 至 2026-12-13",
+  "fedex_fuel_rate": 0.4325,
   "fuel_buffer_rate": 0.03,
-  "default_fuel_rate": 0.4875,
+  "default_fuel_rate": 0.4625,
   "fuel_schedule": [
-    {
-      "start_date": "2026-11-09",
-      "end_date": "2026-11-15",
-      "label": "2026-11-09 至 2026-11-15",
-      "fedex_fuel_rate": 0.5225,
-      "fuel_buffer_rate": 0.03,
-      "default_fuel_rate": 0.5525
-    },
     {
       "start_date": "2026-11-16",
       "end_date": "2026-11-22",
@@ -38,6 +30,14 @@
       "fedex_fuel_rate": 0.4575,
       "fuel_buffer_rate": 0.03,
       "default_fuel_rate": 0.4875
+    },
+    {
+      "start_date": "2026-12-07",
+      "end_date": "2026-12-13",
+      "label": "2026-12-07 至 2026-12-13",
+      "fedex_fuel_rate": 0.4325,
+      "fuel_buffer_rate": 0.03,
+      "default_fuel_rate": 0.4625
     }
   ],
   "default_exchange_rate": 6.5,
@@ -47,5 +47,5 @@
   "fuel_table_url": "https://www.fedex.com/content/dam/fedex/international/rates/fedex-fuel-table-may-2026-apac.pdf",
   "fuel_update_method": "Auto synced from Cloudflare Worker public fuel endpoint by GitHub Actions watchdog.",
   "fuel_auto_update_url": "https://fedex-fuel-surcharge-checker.a1exwithkey.workers.dev/fuel-current",
-  "updated_at": "2026-12-04"
+  "updated_at": "2026-12-07"
 }
