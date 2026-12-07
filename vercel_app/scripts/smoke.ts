@@ -100,6 +100,8 @@ for (const serviceType of ["IP", "IE"] as const) {
       fuelRate: fixtureFuelRate, markup: DEFAULT_MARKUP, exchangeRate: 6.5, ...overrides
     });
   const baseline = quote();
+  assert.ok(baseline.demandSurchargeCny !== null && baseline.demandSurchargeCny > 0);
+  const demandPerKg = baseline.demandSurchargeCny / 10;
   const converted = quote({ exchangeRate: 7 });
   for (const key of ["baseCny", "demandSurchargeCny", "fuelCny", "finalCny"] as const) {
     assert.equal(converted[key], baseline[key]);
@@ -111,11 +113,22 @@ for (const serviceType of ["IP", "IE"] as const) {
     assert.equal(invalid.finalUsd, null);
     assert.equal(invalid.finalCny, baseline.finalCny);
   }
-  for (const weightKg of [0, -1, NaN, 20.51, 44.5]) {
+  for (const weightKg of [0, -1, NaN]) {
     assert.equal(quote({ weightKg }).status, "Need Review");
   }
-  for (const weightKg of [20.49, 20.5]) {
-    assert.equal(quote({ weightKg }).lookupWeight, 20.5);
+  for (const [weightKg, expectedLookup] of [[20.51, 21], [21.2, 22], [44.5, 45], [68.01, 69]] as const) {
+    const result = quote({ weightKg });
+    assert.equal(result.status, "OK");
+    assert.equal(result.lookupWeight, expectedLookup);
+    assert.ok(result.perKgRateCny !== null);
+    assert.equal(result.baseCny, result.perKgRateCny * expectedLookup);
+    assert.equal(result.demandSurchargeCny, demandPerKg * expectedLookup);
+  }
+  for (const [weightKg, expectedLookup] of [[10.1, 10.5], [20.49, 20.5], [20.5, 20.5]] as const) {
+    const result = quote({ weightKg });
+    assert.equal(result.status, "OK");
+    assert.equal(result.lookupWeight, expectedLookup);
+    assert.equal(result.demandSurchargeCny, demandPerKg * expectedLookup);
   }
   for (const weightKg of [21, 44, 45, 68]) {
     const result = quote({ weightKg });

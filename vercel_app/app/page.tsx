@@ -83,7 +83,9 @@ export default function Home() {
   const [manualCountry, setManualCountry] = useState("");
   const [weightInput, setWeightInput] = useState("10.00");
   const [fuelRateInput, setFuelRateInput] = useState((activeFuel.default_fuel_rate * 100).toFixed(2));
-  const [redundancyInput, setRedundancyInput] = useState(String(Math.round((DEFAULT_MARKUP - 1) * 100)));
+  const [redundancyInput, setRedundancyInput] = useState<string>(() =>
+    String(Number(((DEFAULT_MARKUP - 1) * 100).toFixed(2)))
+  );
   const [exchangeInput, setExchangeInput] = useState(String(config.default_exchange_rate ?? DEFAULT_EXCHANGE_RATE));
   const [quoteRevision, setQuoteRevision] = useState(0);
   const quoteRevisionRef = useRef(0);
@@ -364,6 +366,11 @@ export default function Home() {
                     step={1}
                     value={redundancyInput}
                     aria-invalid={!redundancyValid}
+                    onBlur={() => {
+                      if (redundancyValid) {
+                        setRedundancyInput(String(Number(redundancy.toFixed(2))));
+                      }
+                    }}
                     onChange={(event) => {
                       setRedundancyInput(event.target.value);
                       markQuoteChanged();
@@ -459,16 +466,17 @@ function QuoteCard({ result }: { result: QuoteResult }) {
 
 function FeeBreakdown({ results, fuelRate, markup }: { results: QuoteResult[]; fuelRate: number; markup: number }) {
   const [ip, ie] = results;
+  const markupValid = Number.isFinite(markup) && markup >= 1;
   const ipRedundancy =
-    ip.baseCny === null || ip.demandSurchargeCny === null || ip.fuelCny === null
+    !markupValid || ip.baseCny === null || ip.demandSurchargeCny === null || ip.fuelCny === null
       ? null
       : (ip.baseCny + ip.demandSurchargeCny + ip.fuelCny) * (markup - 1);
   const ieRedundancy =
-    ie.baseCny === null || ie.demandSurchargeCny === null || ie.fuelCny === null
+    !markupValid || ie.baseCny === null || ie.demandSurchargeCny === null || ie.fuelCny === null
       ? null
       : (ie.baseCny + ie.demandSurchargeCny + ie.fuelCny) * (markup - 1);
-  const redundancyLabel = Number.isFinite(markup) ? `额外冗余 ${Number(((markup - 1) * 100).toFixed(2))}%` : "额外冗余";
-  const fuelLabel = Number.isFinite(fuelRate) && fuelRate >= 0 ? `燃油附加费 ${percent(fuelRate)}` : "燃油附加费";
+  const redundancyLabel = markupValid ? `额外冗余 ${Number(((markup - 1) * 100).toFixed(2))}%` : "额外冗余 —";
+  const fuelLabel = Number.isFinite(fuelRate) && fuelRate >= 0 ? `燃油附加费 ${percent(fuelRate)}` : "燃油附加费 —";
   const rows = [
     { label: "基础运费", ipValue: ip.baseCny, ieValue: ie.baseCny, ipNote: ip.baseFreightNote, ieNote: ie.baseFreightNote },
     { label: fuelLabel, ipValue: ip.fuelCny, ieValue: ie.fuelCny },

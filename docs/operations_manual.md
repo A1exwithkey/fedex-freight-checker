@@ -80,10 +80,10 @@ npm run build
 
 当前定时：
 
-- Cloudflare Worker：生产的三个 Cron 实际在北京时间周日 08:00、10:00、12:00 执行。具体表达式与核验记录见 Worker README。
+- Cloudflare Worker：Cron 用 `MON` 指定北京时间周一 08:00、10:00、12:00。具体表达式与验收方法见 Worker README。
 - GitHub Actions watchdog：北京时间周一 08:20、12:20，以及周四、周五 08:20。
 
-周一保留两次 watchdog，覆盖生产 Worker 目前没有周一触发的缺口。若 Worker 未成功写 GitHub，watchdog 仍可通过公开 `/fuel-current` 获取有效费率并提交。周四、周五用于补查延迟发布的 EIA 数据。两条路径共享 Worker 接口和上游数据。GitHub 的实际运行时间可能晚于 Cron，核对时优先看日志的触发表达式、执行时间和写入结果。
+在生产 Worker 新调度成功执行并写入有效周之前，周一保留两次 watchdog。若 Worker 未成功写 GitHub，watchdog 仍可通过公开 `/fuel-current` 获取有效费率并提交。周四、周五用于补查延迟发布的 EIA 数据。两条路径共享 Worker 接口和上游数据。GitHub 的实际运行时间可能晚于 Cron，核对时优先看日志的触发表达式、执行时间和写入结果。
 
 本地复核命令：
 

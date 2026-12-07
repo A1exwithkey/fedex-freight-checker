@@ -26,8 +26,8 @@
 - FedEx IP 和 IE
 - 包裹价格
 - 0.5kg-20.5kg 固定费率
-- 21kg 及以上每公斤费率
-- 旺季附加费
+- 超过 20.5kg 按整公斤向上取整，再查档并按公斤计费
+- 旺季附加费使用查表重量，仍应用每票最低收费
 - 燃油附加费
 - CNY/USD 汇率
 
@@ -213,8 +213,8 @@ python3 scripts/08_health_check.py
 
 燃油自动化兜底：
 
-- Cloudflare Worker：生产 Cron 中的 `1` 在 Cloudflare 表示周日，后台已核实实际为北京时间周日 08:00、10:00、12:00。
-- GitHub Actions watchdog：北京时间周一 08:20、12:20 和周四、周五 08:20 检查并兜底同步 `rate_config.json`。待 Cloudflare 改用 `MON` 且有周一发布记录后，再考虑删减周一 08:20。
+- Cloudflare Worker：Cron 用 `MON` 明确指定北京时间周一 08:00、10:00、12:00，避免数字 `1` 被解释为周日。
+- GitHub Actions watchdog：北京时间周一 08:20、12:20 和周四、周五 08:20 检查并兜底同步 `rate_config.json`。待确认 Worker 在周一成功执行并完成有效周写入后，再评估是否删减周一 08:20。
 - Cron 计划时间不等于实际成功时间；每周核对 Worker、GitHub Actions、仓库配置和线上部署结果。
 
 ## 当前风险点

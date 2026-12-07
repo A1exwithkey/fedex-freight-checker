@@ -97,28 +97,29 @@ function calculateBase(
     };
   }
 
+  const lookupWeight = Math.ceil(weightKg);
   const matched = perKgRates.find(
     (row) =>
-      Number(row.min_kg) <= weightKg &&
-      Number(row.max_kg) >= weightKg &&
+      Number(row.min_kg) <= lookupWeight &&
+      Number(row.max_kg) >= lookupWeight &&
       String(row.zone) === zone
   );
   if (!matched) {
     return {
       baseCny: null,
       rateType: "Need Review",
-      lookupWeight: weightKg,
+      lookupWeight,
       perKgRateCny: null,
-      baseFreightNote: `实际重量 ${weightKg.toFixed(2)} kg 未落在协议费率档位，请人工复核`
+      baseFreightNote: `查表重量 ${lookupWeight.toFixed(2)} kg 未落在协议费率档位，请人工复核`
     };
   }
   const perKgRate = Number(matched.rate_cny_per_kg);
   return {
-    baseCny: weightKg * perKgRate,
+    baseCny: lookupWeight * perKgRate,
     rateType: "Per kg 21kg+",
-    lookupWeight: weightKg,
+    lookupWeight,
     perKgRateCny: perKgRate,
-    baseFreightNote: `${perKgRate.toFixed(2)} CNY/kg × ${weightKg.toFixed(2)}kg`
+    baseFreightNote: `${perKgRate.toFixed(2)} CNY/kg × ${lookupWeight.toFixed(2)}kg`
   };
 }
 
@@ -197,7 +198,8 @@ export function calculateQuote(data: FedExData, input: QuoteInput): QuoteResult 
     };
   }
 
-  const demandSurchargeCny = demandRate > 0 ? Math.max(input.weightKg * demandRate, demandMinimum) : 0;
+  const chargeableWeight = base.lookupWeight ?? input.weightKg;
+  const demandSurchargeCny = demandRate > 0 ? Math.max(chargeableWeight * demandRate, demandMinimum) : 0;
   const freightBeforeFuel = base.baseCny + demandSurchargeCny;
   const fuelCny = freightBeforeFuel * input.fuelRate;
   const finalCny = (freightBeforeFuel + fuelCny) * input.markup;
