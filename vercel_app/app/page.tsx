@@ -457,7 +457,14 @@ function QuoteCard({ result }: { result: QuoteResult }) {
         <span>{result.serviceType}</span>
         <strong>{result.serviceType === "IP" ? "国际优先" : "国际经济"}</strong>
       </div>
-      <div className="quote-usd">{result.finalUsd === null ? "待复核" : `${money(result.finalUsd)} USD`}</div>
+      <div className="quote-usd">
+        {result.finalUsd === null ? "待复核" : (
+          <>
+            <span>{money(result.finalUsd)}</span>{" "}
+            <span className="quote-usd-unit">USD</span>
+          </>
+        )}
+      </div>
       <div className="quote-cny">≈ CNY {money(result.finalCny)}</div>
       {result.status === "Need Review" && result.finalCny === null && (
         <p className="quote-warning">{result.baseFreightNote}</p>
