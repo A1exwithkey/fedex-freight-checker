@@ -244,7 +244,7 @@ summary:focus-visible {
 
 .quote-workbench {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(290px, 0.72fr) minmax(0, 1.65fr);
   gap: 20px;
   align-items: stretch;
   min-height: 0;
@@ -518,12 +518,12 @@ summary:focus-visible {
 }
 
 .quote-summary + .quote-summary {
-  padding-left: 24px;
+  padding-left: 48px;
   border-left: 1px solid var(--line);
 }
 
 .quote-summary:first-child {
-  padding-right: 24px;
+  padding-right: 48px;
 }
 
 .quote-summary::before {
@@ -536,7 +536,7 @@ summary:focus-visible {
 }
 
 .quote-summary + .quote-summary::before {
-  left: 24px;
+  left: 48px;
 }
 
 .quote-summary.ip::before {
@@ -585,7 +585,7 @@ summary:focus-visible {
   gap: 8px;
   margin-top: 41px;
   color: var(--text);
-  font-size: clamp(22px, 15cqi, 48px);
+  font-size: clamp(28px, 15cqi, 48px);
   font-weight: 600;
   line-height: 1.05;
   overflow-wrap: anywhere;
@@ -769,6 +769,10 @@ summary:focus-visible {
     padding-inline: 28px;
   }
 
+  .quote-workbench {
+    grid-template-columns: minmax(280px, 0.78fr) minmax(0, 1.45fr);
+  }
+
   .comparison-panel {
     padding-left: 32px;
   }
@@ -784,15 +788,15 @@ summary:focus-visible {
   }
 
   .quote-summary:first-child {
-    padding-right: 12px;
+    padding-right: 28px;
   }
 
   .quote-summary + .quote-summary {
-    padding-left: 12px;
+    padding-left: 28px;
   }
 
   .quote-summary + .quote-summary::before {
-    left: 12px;
+    left: 28px;
   }
 }
 
