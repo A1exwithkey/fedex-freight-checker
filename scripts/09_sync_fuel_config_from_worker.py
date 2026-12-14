@@ -8,6 +8,7 @@ newer current fuel week.
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import os
@@ -26,6 +27,7 @@ WORKER_URL = os.environ.get(
     "https://fedex-fuel-surcharge-checker.a1exwithkey.workers.dev/fuel-current",
 )
 CONFIG_PATH = Path(os.environ.get("RATE_CONFIG_PATH", "vercel_app/data/rate_config.json"))
+BEIJING = ZoneInfo("Asia/Shanghai")
 
 
 def fetch_text(url: str, timeout: int = 20) -> str:
@@ -62,6 +64,11 @@ def today_utc_date() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%d")
 
 
+def current_fuel_week_label(today: date) -> str:
+    monday = today - timedelta(days=today.weekday())
+    return f"{monday} 至 {monday + timedelta(days=6)}"
+
+
 def build_fuel_item(worker: dict[str, Any]) -> dict[str, Any]:
     apply_week = worker.get("fedex_apply_week") or {}
     required = [
@@ -92,7 +99,7 @@ def sync_config(
         raise ValueError(f"Worker status is not OK: {worker.get('status')}. {worker.get('note', '')}")
 
     next_item = build_fuel_item(worker)
-    today = today or datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    today = today or datetime.now(BEIJING).date()
     start = date.fromisoformat(next_item["start_date"])
     end = date.fromisoformat(next_item["end_date"])
     if start.weekday() != 0 or end != start + timedelta(days=6) or not start <= today <= end:
@@ -131,10 +138,16 @@ def sync_config(
     return next_config, changed or json.dumps(schedule, sort_keys=True) != json.dumps(merged_schedule, sort_keys=True)
 
 
-def main() -> int:
-    worker = json.loads(fetch_text(WORKER_URL))
+def main(*, skip_if_current: bool = False) -> int:
     config = load_json(CONFIG_PATH)
-    next_config, changed = sync_config(config, worker)
+    today = datetime.now(BEIJING).date()
+    current_week = current_fuel_week_label(today)
+    if skip_if_current and config.get("fuel_effective_label") == current_week:
+        print(json.dumps({"status": "ALREADY_CURRENT", "fuel_week": current_week}, ensure_ascii=False))
+        return 0
+
+    worker = json.loads(fetch_text(WORKER_URL))
+    next_config, changed = sync_config(config, worker, today)
 
     if changed:
         save_json(CONFIG_PATH, next_config)
@@ -151,8 +164,12 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--skip-if-current", action="store_true",
+                        help="Skip network access if this Beijing week is already published.")
+    args = parser.parse_args()
     try:
-        raise SystemExit(main())
+        raise SystemExit(main(skip_if_current=args.skip_if_current))
     except Exception as error:
         print(json.dumps({"status": "ERROR", "error": str(error)}, ensure_ascii=False, indent=2), file=sys.stderr)
         raise SystemExit(1)

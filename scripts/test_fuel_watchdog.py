@@ -1,10 +1,14 @@
+import json
 import runpy
 import unittest
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 
-sync_config = runpy.run_path(str(Path(__file__).with_name("09_sync_fuel_config_from_worker.py")))["sync_config"]
+watchdog = runpy.run_path(str(Path(__file__).with_name("09_sync_fuel_config_from_worker.py")))
+sync_config = watchdog["sync_config"]
+main = watchdog["main"]
 
 
 class FuelWatchdogTest(unittest.TestCase):
@@ -37,6 +41,30 @@ class FuelWatchdogTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "newer fuel week"):
             sync_config({**self.config, "fuel_effective_label": "2026-12-07 至 2026-12-13"},
                         self.current, self.today)
+
+    def test_scheduled_run_skips_fetch_for_published_beijing_week(self):
+        clock = Mock(wraps=datetime)
+        clock.now.return_value = datetime(2026, 11, 30, 0, 5)
+        current = {**self.config, "fuel_effective_label": self.current["fedex_apply_week"]["label"]}
+        fetch = Mock()
+        with patch.dict(main.__globals__, {"datetime": clock, "load_json": Mock(return_value=current), "fetch_text": fetch}):
+            self.assertEqual(main(skip_if_current=True), 0)
+        fetch.assert_not_called()
+        clock.now.assert_called_once_with(watchdog["BEIJING"])
+
+    def test_missing_week_retries_and_manual_checks_current_week(self):
+        clock = Mock(wraps=datetime)
+        clock.now.return_value = datetime(2026, 12, 1, 8, 23)
+        current, _ = sync_config(self.config, self.current, self.today)
+        for config, scheduled, writes in [(self.config, True, 1), (current, False, 0)]:
+            with self.subTest(scheduled=scheduled):
+                fetch = Mock(return_value=json.dumps(self.current))
+                save = Mock()
+                with patch.dict(main.__globals__, {"datetime": clock, "load_json": Mock(return_value=config),
+                                                   "fetch_text": fetch, "save_json": save}):
+                    self.assertEqual(main(skip_if_current=scheduled), 0)
+                self.assertEqual(fetch.call_count, 1)
+                self.assertEqual(save.call_count, writes)
 
 
 if __name__ == "__main__":

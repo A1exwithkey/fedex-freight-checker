@@ -2,9 +2,10 @@ name: FedEx fuel watchdog
 
 on:
   schedule:
-    # GitHub uses 1=Monday (unlike Cloudflare). Keep the early fallback until the Worker runs on Monday.
-    - cron: "20 0 * * 1,4,5"
-    - cron: "20 4 * * 1"
+    # UTC: stagger Monday retries away from the hour; continue Tue–Fri if not published.
+    - cron: "23 0,4,8,12 * * 1"
+    - cron: "43 2,6,10,14 * * 1"
+    - cron: "23 0 * * 2-5"
   workflow_dispatch:
 
 permissions:
@@ -18,9 +19,12 @@ jobs:
   sync-fuel:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -32,7 +36,11 @@ jobs:
           TRIGGER_SCHEDULE: ${{ github.event.schedule }}
         run: |
           printf 'Trigger schedule (UTC): %s\n' "${TRIGGER_SCHEDULE:-manual}"
-          python3 scripts/09_sync_fuel_config_from_worker.py
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            python3 scripts/09_sync_fuel_config_from_worker.py --skip-if-current
+          else
+            python3 scripts/09_sync_fuel_config_from_worker.py
+          fi
 
       - name: Show diff
         run: git diff -- vercel_app/data/rate_config.json

@@ -5,8 +5,8 @@ Worker 读取 [EIA USGC 航空燃油周价格](https://www.eia.gov/dnav/pet/hist
 ## 定时和故障
 
 - Cloudflare Cron 使用 UTC。应配置 `0 0 * * MON`、`0 2 * * MON`、`0 4 * * MON`，对应北京时间周一 08:00、10:00、12:00。旧表达式中的 `1` 表示周日，2026-12-06 的 Cron Events 已证实该偏移。
-- GitHub Actions watchdog 读取公开 `/fuel-current`。保留北京时间周一 08:20、12:20，以及周四、周五 08:20。周五补查在 2026-12-04 实际写入了新配置。
-- 2026-12-07 已在生产控制台替换三个旧触发并刷新核对，首次计划运行是 2026-12-14。待 Cron Events 证实周一实际执行且完成有效周写入后，再考虑删除 GitHub 周一 08:20；继续保留周一 12:20 及周四、周五的补查。
+- GitHub Actions watchdog 在周一白天、晚间及周二至周五早上分段兜底，具体时间见[运维手册](../../docs/operations_manual.md)。定时任务仅在本周费率尚未写入时才读取公开 `/fuel-current`；手动运行仍会复查。
+- 2026-12-07 已在生产控制台替换三个旧触发并刷新核对。实际执行及写入结果分别用 Cron Events、Worker 日志和 GitHub 提交核验。
 - 缺少当前周、EIA 请求失败或燃油表无法匹配时，Worker 报 `NEED_REVIEW`，保留最近有效部署。故障可查 Cloudflare 日志和 GitHub Actions。页面在配置过期时显示复核提示。
 - 成功结果缓存最多约 6 小时，超过适用周时立即视作失效。重复发布相同结果不会产生新提交。
 
