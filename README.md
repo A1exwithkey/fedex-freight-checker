@@ -214,6 +214,7 @@ python3 scripts/08_health_check.py
 燃油自动化兜底：
 
 - Cloudflare Worker：Cron 用 `MON` 明确指定北京时间周一 08:00、10:00、12:00，避免数字 `1` 被解释为周日。
+- GitHub 周五至周日北京时间 16:17 尝试用 EIA 官方周价预存下周费率，只更新 `fuel_schedule`。没有匹配数据就不写；网页到下周一才启用。
 - GitHub Actions watchdog：北京时间周一 08:23、10:43、12:23、14:43、16:23、18:43、20:23、22:43，周二至周五 08:23。仅当本周费率未写入时才查询 Worker 并尝试同步 `rate_config.json`；手动运行始终复查。
 - Cron 计划时间不等于实际成功时间；每周核对 Worker、GitHub Actions、仓库配置和线上部署结果。
 

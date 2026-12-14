@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Sync vercel_app/data/rate_config.json from the public fuel Worker.
 
-This script is intended for GitHub Actions watchdog runs. It uses only the
-public Worker endpoint and writes the local config file when the Worker has a
-newer current fuel week.
+Current-week runs use the public Worker endpoint. Advance runs use the
+existing EIA/FedEx source calculation and only stage the following week.
 """
 
 from __future__ import annotations
@@ -12,6 +11,7 @@ import argparse
 import json
 import math
 import os
+import runpy
 import subprocess
 import sys
 from datetime import UTC, date, datetime, timedelta
@@ -30,19 +30,19 @@ CONFIG_PATH = Path(os.environ.get("RATE_CONFIG_PATH", "vercel_app/data/rate_conf
 BEIJING = ZoneInfo("Asia/Shanghai")
 
 
-def fetch_text(url: str, timeout: int = 20) -> str:
-    request = Request(url, headers={"user-agent": "fedex-fuel-sync/1.0"})
+def fetch_text(url: str, timeout: int = 20, *, user_agent: str = "fedex-fuel-sync/1.0") -> str:
+    request = Request(url, headers={"user-agent": user_agent})
     try:
         with urlopen(request, timeout=timeout) as response:
             return response.read().decode("utf-8")
     except (HTTPError, URLError, OSError) as error:
-        return fetch_text_with_curl(url, timeout, error)
+        return fetch_text_with_curl(url, timeout, error, user_agent)
 
 
-def fetch_text_with_curl(url: str, timeout: int, original_error: BaseException) -> str:
+def fetch_text_with_curl(url: str, timeout: int, original_error: BaseException, user_agent: str) -> str:
     try:
         result = subprocess.run(
-            ["curl", "-fsSL", "--max-time", str(timeout), "-A", "fedex-fuel-sync/1.0", url],
+            ["curl", "-fsSL", "--max-time", str(timeout), "-A", user_agent, url],
             check=True,
             capture_output=True,
             text=True,
@@ -64,8 +64,11 @@ def today_utc_date() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%d")
 
 
-def current_fuel_week_label(today: date) -> str:
-    monday = today - timedelta(days=today.weekday())
+def week_start(today: date) -> date:
+    return today - timedelta(days=today.weekday())
+
+
+def fuel_week_label(monday: date) -> str:
     return f"{monday} 至 {monday + timedelta(days=6)}"
 
 
@@ -92,6 +95,22 @@ def build_fuel_item(worker: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def validate_rates(item: dict[str, Any]) -> None:
+    fedex, buffer, total = (item[key] for key in ("fedex_fuel_rate", "fuel_buffer_rate", "default_fuel_rate"))
+    if not (0 < fedex <= 1 and 0 < total <= 1 and buffer >= 0
+            and math.isclose(fedex + buffer, total, abs_tol=0.000002)):
+        raise ValueError("Worker fuel rates are invalid or inconsistent.")
+
+
+def merge_schedule(config: dict[str, Any], next_item: dict[str, Any]) -> list[dict[str, Any]]:
+    schedule = config.get("fuel_schedule") if isinstance(config.get("fuel_schedule"), list) else []
+    merged_schedule = [
+        item for item in schedule if item.get("start_date") != next_item["start_date"]
+    ]
+    merged_schedule.append(next_item)
+    return sorted(merged_schedule, key=lambda item: str(item.get("start_date", "")))[-4:]
+
+
 def sync_config(
     config: dict[str, Any], worker: dict[str, Any], today: date | None = None
 ) -> tuple[dict[str, Any], bool]:
@@ -100,28 +119,17 @@ def sync_config(
 
     next_item = build_fuel_item(worker)
     today = today or datetime.now(BEIJING).date()
-    start = date.fromisoformat(next_item["start_date"])
-    end = date.fromisoformat(next_item["end_date"])
-    if start.weekday() != 0 or end != start + timedelta(days=6) or not start <= today <= end:
+    start = week_start(today)
+    if (next_item["start_date"] != str(start) or next_item["end_date"] != str(start + timedelta(days=6))
+            or next_item["label"] != fuel_week_label(start)):
         raise ValueError(f"Worker fuel week does not cover the current Beijing week: {next_item['label']}")
-    fedex = next_item["fedex_fuel_rate"]
-    buffer = next_item["fuel_buffer_rate"]
-    total = next_item["default_fuel_rate"]
-    if not (0 < fedex <= 1 and 0 < total <= 1 and buffer >= 0
-            and math.isclose(fedex + buffer, total, abs_tol=0.000002)):
-        raise ValueError("Worker fuel rates are invalid or inconsistent.")
+    validate_rates(next_item)
     current_label = config.get("fuel_effective_label")
     if str(current_label or "")[:10] > next_item["start_date"]:
         raise ValueError("Refusing to replace a newer fuel week.")
     current_default = config.get("default_fuel_rate")
     changed = current_label != next_item["label"] or float(current_default) != float(next_item["default_fuel_rate"])
-
-    schedule = config.get("fuel_schedule") if isinstance(config.get("fuel_schedule"), list) else []
-    merged_schedule = [
-        item for item in schedule if item.get("start_date") != next_item["start_date"]
-    ]
-    merged_schedule.append(next_item)
-    merged_schedule = sorted(merged_schedule, key=lambda item: str(item.get("start_date", "")))[-4:]
+    merged_schedule = merge_schedule(config, next_item)
 
     next_config = {
         **config,
@@ -135,13 +143,52 @@ def sync_config(
         "updated_at": today_utc_date(),
     }
 
-    return next_config, changed or json.dumps(schedule, sort_keys=True) != json.dumps(merged_schedule, sort_keys=True)
+    return next_config, changed or config.get("fuel_schedule") != merged_schedule
 
 
-def main(*, skip_if_current: bool = False) -> int:
+def stage_next_week(
+    config: dict[str, Any], payload: dict[str, Any], monday: date
+) -> tuple[dict[str, Any], str]:
+    week = payload.get("fedex_apply_week") or {}
+    if week.get("start_date") != str(monday):
+        return config, "NEXT_WEEK_PENDING"
+    if payload.get("status") != "OK":
+        raise ValueError("Could not calculate fuel rates for the next Beijing week.")
+    item = build_fuel_item(payload)
+    if item["label"] != fuel_week_label(monday) or item["end_date"] != str(monday + timedelta(days=6)):
+        raise ValueError("Next fuel week has invalid dates.")
+    validate_rates(item)
+    schedule = merge_schedule(config, item)
+    if schedule == config.get("fuel_schedule"):
+        return config, "UNCHANGED"
+    return {**config, "fuel_schedule": schedule}, "STAGED"
+
+
+def prepare_next_week(config: dict[str, Any], today: date) -> int:
+    monday = week_start(today) + timedelta(days=7)
+    source = runpy.run_path(str(Path(__file__).with_name("06_check_fedex_fuel_official_sources.py")))
+    html = fetch_text(source["EIA_URL"], user_agent="Mozilla/5.0")
+    payload = source["build_payload"](float(config["fuel_buffer_rate"]), as_of=monday, html=html)
+    latest_observation = payload.get("newest_eia_price")
+    if not latest_observation:
+        raise ValueError("No EIA weekly observations could be parsed.")
+    staged, status = stage_next_week(config, payload, monday)
+    if status == "STAGED":
+        save_json(CONFIG_PATH, staged)
+    print(json.dumps({
+        "status": status,
+        "fuel_week": fuel_week_label(monday),
+        "newest_eia_week_end_date": latest_observation["week_end_date"],
+    }, ensure_ascii=False))
+    return 0
+
+
+def main(*, skip_if_current: bool = False, prepare_next: bool = False) -> int:
     config = load_json(CONFIG_PATH)
     today = datetime.now(BEIJING).date()
-    current_week = current_fuel_week_label(today)
+    if prepare_next:
+        return prepare_next_week(config, today)
+    current_week = fuel_week_label(week_start(today))
     if skip_if_current and config.get("fuel_effective_label") == current_week:
         print(json.dumps({"status": "ALREADY_CURRENT", "fuel_week": current_week}, ensure_ascii=False))
         return 0
@@ -165,11 +212,14 @@ def main(*, skip_if_current: bool = False) -> int:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--skip-if-current", action="store_true",
-                        help="Skip network access if this Beijing week is already published.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--skip-if-current", action="store_true",
+                      help="Skip network access if this Beijing week is already published.")
+    mode.add_argument("--prepare-next-week", action="store_true",
+                      help="Stage the next Beijing week without changing the active rate.")
     args = parser.parse_args()
     try:
-        raise SystemExit(main(skip_if_current=args.skip_if_current))
+        raise SystemExit(main(skip_if_current=args.skip_if_current, prepare_next=args.prepare_next_week))
     except Exception as error:
         print(json.dumps({"status": "ERROR", "error": str(error)}, ensure_ascii=False, indent=2), file=sys.stderr)
         raise SystemExit(1)

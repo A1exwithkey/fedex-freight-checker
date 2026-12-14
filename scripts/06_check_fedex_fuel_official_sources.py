@@ -134,10 +134,13 @@ def fedex_apply_week(eia_week_end: str) -> dict[str, str]:
     }
 
 
-def build_payload(buffer_rate: float) -> dict[str, Any]:
-    html = fetch_text(EIA_URL)
+def build_payload(
+    buffer_rate: float, *, as_of: date | None = None, html: str | None = None
+) -> dict[str, Any]:
+    if html is None:
+        html = fetch_text(EIA_URL)
     prices = parse_eia_weekly_prices(html)
-    today = datetime.now(timezone(timedelta(hours=8))).date()
+    today = as_of or datetime.now(timezone(timedelta(hours=8))).date()
     eligible_prices = [
         price
         for price in prices

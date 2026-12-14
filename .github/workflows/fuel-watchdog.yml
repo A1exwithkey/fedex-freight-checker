@@ -6,7 +6,15 @@ on:
     - cron: "23 0,4,8,12 * * 1"
     - cron: "43 2,6,10,14 * * 1"
     - cron: "23 0 * * 2-5"
+    # Friday, Saturday and Sunday at 16:17 Beijing time: prepare the following week.
+    - cron: "17 8 * * 0,5,6"
   workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        description: "Sync this week or prepare next week"
+        default: sync-current
+        options: [sync-current, prepare-next]
 
 permissions:
   contents: write
@@ -20,6 +28,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      PREPARE_NEXT: ${{ github.event.schedule == '17 8 * * 0,5,6' || inputs.mode == 'prepare-next' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -31,12 +41,14 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Sync fuel config from Worker
+      - name: Check fuel and sync config
         env:
           TRIGGER_SCHEDULE: ${{ github.event.schedule }}
         run: |
           printf 'Trigger schedule (UTC): %s\n' "${TRIGGER_SCHEDULE:-manual}"
-          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+          if [ "$PREPARE_NEXT" = true ]; then
+            python3 scripts/09_sync_fuel_config_from_worker.py --prepare-next-week
+          elif [ "$GITHUB_EVENT_NAME" = schedule ]; then
             python3 scripts/09_sync_fuel_config_from_worker.py --skip-if-current
           else
             python3 scripts/09_sync_fuel_config_from_worker.py
@@ -59,5 +71,9 @@ jobs:
           print(json.load(open('vercel_app/data/rate_config.json'))['fuel_effective_label'])
           PY
           )"
-          git commit -m "Update FedEx fuel surcharge ${fuel_week}"
+          if [ "$PREPARE_NEXT" = true ]; then
+            git commit -m "Stage next FedEx fuel surcharge week"
+          else
+            git commit -m "Update FedEx fuel surcharge ${fuel_week}"
+          fi
           git push

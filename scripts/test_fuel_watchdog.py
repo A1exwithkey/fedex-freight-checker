@@ -8,7 +8,9 @@ from unittest.mock import Mock, patch
 
 watchdog = runpy.run_path(str(Path(__file__).with_name("09_sync_fuel_config_from_worker.py")))
 sync_config = watchdog["sync_config"]
+stage_next_week = watchdog["stage_next_week"]
 main = watchdog["main"]
+source = runpy.run_path(str(Path(__file__).with_name("06_check_fedex_fuel_official_sources.py")))
 
 
 class FuelWatchdogTest(unittest.TestCase):
@@ -65,6 +67,33 @@ class FuelWatchdogTest(unittest.TestCase):
                     self.assertEqual(main(skip_if_current=scheduled), 0)
                 self.assertEqual(fetch.call_count, 1)
                 self.assertEqual(save.call_count, writes)
+
+    def test_staging_uses_correct_eia_week_without_activating_it(self):
+        html = ("<tr><td class='B6'>&nbsp;&nbsp;2026-Nov</td>"
+                "<td class='B5'>11/20&nbsp;</td><td class='B3'>4.028&nbsp;</td>"
+                "<td class='B5'>11/27&nbsp;</td><td class='B3'>3.406&nbsp;</td></tr>")
+        sunday = date(2026, 12, 6)
+        monday = date(2026, 12, 7)
+        config, _ = sync_config(self.config, self.current, sunday)
+        next_payload = source["build_payload"](0.03, as_of=monday, html=html)
+        staged, status = stage_next_week(config, next_payload, monday)
+
+        self.assertEqual(status, "STAGED")
+        self.assertEqual(next_payload["latest_eia_price"]["week_end_date"], "2026-11-27")
+        self.assertEqual({k: v for k, v in staged.items() if k != "fuel_schedule"},
+                         {k: v for k, v in config.items() if k != "fuel_schedule"})
+        self.assertEqual(staged["fuel_schedule"][-1]["start_date"], "2026-12-07")
+        self.assertAlmostEqual(staged["fuel_schedule"][-1]["default_fuel_rate"], 0.4625)
+        self.assertEqual(stage_next_week(staged, next_payload, monday)[1], "UNCHANGED")
+        self.assertFalse(sync_config(staged, self.current, sunday)[1])
+        self.assertEqual(sync_config(staged, next_payload, monday)[0]["default_fuel_rate"], 0.4625)
+
+    def test_staging_missing_week_or_invalid_rates_does_not_overwrite(self):
+        monday = date(2026, 12, 7)
+        self.assertEqual(stage_next_week(self.config, self.current, monday), (self.config, "NEXT_WEEK_PENDING"))
+        invalid = {**self.current, "tool_fuel_rate_percent": 0}
+        with self.assertRaisesRegex(ValueError, "invalid or inconsistent"):
+            stage_next_week(self.config, invalid, date(2026, 11, 30))
 
 
 if __name__ == "__main__":
