@@ -11,6 +11,10 @@ on:
         default: verify
         options: [verify, publish, health]
         description: "Check PDF without writing, publish validated changes, or verify production"
+      pdf_url:
+        type: string
+        required: false
+        description: "Optional official FedEx mainland English PDF link from a vendor notice"
 
 permissions:
   contents: read
@@ -36,8 +40,12 @@ jobs:
       - run: python -m pip install pypdf==6.21.4
       - name: Validate official mainland export tables
         id: validate
+        env:
+          PDF_URL: ${{ inputs.pdf_url }}
         run: |
-          python -B scripts/demand_watchdog.py --write
+          args=()
+          if [ -n "$PDF_URL" ]; then args+=(--pdf-url "$PDF_URL"); fi
+          python -B scripts/demand_watchdog.py --write "${args[@]}"
           if ! git diff --quiet -- vercel_app/data/demand_schedule.json; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
