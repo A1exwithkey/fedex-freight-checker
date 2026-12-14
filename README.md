@@ -171,7 +171,7 @@ Final USD = (Base Freight CNY + Seasonal Surcharge CNY) × (1 + Fuel Rate) × (1
 
 ## 旺季附加费自动更新
 
-- GitHub Actions 的 `rate-audit.yml` 计划每天北京时间 07:37、16:37 读取 [FedEx 中国公告](https://www.fedex.com/en-cn/shipping/surcharges/demand-surcharge.html)，英文索引不可用时尝试从中文版定位同版英文原件。仅解析官方中国大陆英文版人民币出口列，不使用 ImportOne、G3P、美元版或搜索摘要。
+- GitHub Actions 的 `rate-audit.yml` 计划每月 1 日和 15 日北京时间 16:37 读取 [FedEx 中国公告](https://www.fedex.com/en-cn/shipping/surcharges/demand-surcharge.html)，英文索引不可用时尝试从中文版定位同版英文原件。仅解析官方中国大陆英文版人民币出口列，不使用 ImportOne、G3P、美元版或搜索摘要。两次检查之间可能发布新费率；降低频率不会解除访问限制。
 - `scripts/demand_watchdog.py` 从 PDF 第一页读金额和生效区间，从说明页核验最低收费、产品定义与区域范围；按生效日保存文件链接和 SHA-256。公告中没有截止日时由下一版接替。明确过期但无接续版本时暂停报价。访问被拒、模板变化、异常涨跌、同日价格冲突或日期断档时任务失败，不覆盖旧表。未给截止日的旧表在公告不可用时可能滞后，需查看 Actions 失败记录。
 - 定时或手动 `publish` 仅在变更且回归通过时发布版本表，不写协议数据。手动 `verify` 只在临时运行环境验证；`health` 只检查线上。已有旧标签页不下载新部署，跨周自动生效的前提是页面已加载包含下期数据的版本。
 - GitHub 托管运行器可能收到 HTTP 200 的拒绝访问页。此时不能认定官方未更新。可在 Actions → FedEx demand and production checks → Run workflow 中填写来自供应商通知的官方英文 PDF 公开链接 `pdf_url`，先 `verify` 再 `publish`。不提交邮件内容、私有链接或令牌；若 PDF 本身不可读，保持旧表并复核。
@@ -183,10 +183,10 @@ Final USD = (Base Freight CNY + Seasonal Surcharge CNY) × (1 + Fuel Rate) × (1
 
 1. 读取 EIA 官方 USGC 航空燃油周价格
 2. 套用 FedEx APAC 燃油附加费表
-3. Worker 处理当前适用周，GitHub watchdog 提前准备下一适用周
-4. 如果配置变化，提交 GitHub
+3. Worker 提供当前适用周查询，GitHub watchdog 提前准备下一适用周
+4. GitHub Actions 在配置有变化时提交；Worker 不再写入
 5. Vercel 连接 GitHub 后，监听 GitHub commit 自动部署
-6. Cloudflare 运行日志记录抓取和发布状态
+6. GitHub Actions 运行日志记录检查及发布状态
 
 当前策略：
 
@@ -221,7 +221,7 @@ python3 scripts/08_health_check.py
 
 燃油自动化兜底：
 
-- Cloudflare Worker：Cron 用 `MON` 明确指定北京时间周一 08:00、10:00、12:00，避免数字 `1` 被解释为周日。
+- Cloudflare Worker 只保留查询和缓存刷新接口，不配置 Cron；发布及定时任务由 GitHub Actions 负责。
 - GitHub 每天北京时间 07:17、16:17 检查 EIA 官方周价，数据可用即预存下周费率，只更新 `fuel_schedule`。数据未公布或未变化时不产生提交；网页到生效日才启用。
 - GitHub Actions watchdog：北京时间周一 08:23、10:43、12:23、14:43、16:23、18:43、20:23、22:43，周二至周五 08:23。仅当本周费率未写入时才查询 Worker 并尝试同步 `rate_config.json`；手动运行始终复查。
 - 本周未入库且 Worker 无法提供有效结果时，定时补查直接使用 EIA。Cron 为计划时间，不保证准点执行。Cloudflare Worker 的发布独立于仓库推送。

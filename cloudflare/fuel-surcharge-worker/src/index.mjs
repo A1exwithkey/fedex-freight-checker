@@ -6,11 +6,6 @@ const FEDEX_TABLE_EFFECTIVE = "Effective May 18, 2026";
 const DEFAULT_BUFFER_RATE = 0.03;
 const FUEL_CACHE_URL = "https://fedex-fuel-surcharge-checker.internal/fuel-current-cache-v3";
 const FUEL_CACHE_TTL_SECONDS = 60 * 60 * 6;
-const DEFAULT_GITHUB_OWNER = "A1exwithkey";
-const DEFAULT_GITHUB_REPO = "fedex-freight-checker";
-const DEFAULT_GITHUB_BRANCH = "main";
-const RATE_CONFIG_PATH = "vercel_app/data/rate_config.json";
-
 const MONTHS = {
   Jan: 1,
   Feb: 2,
@@ -120,21 +115,6 @@ function todayInBeijing() {
   }).format(new Date());
 }
 
-function base64EncodeUtf8(text) {
-  let binary = "";
-  const bytes = new TextEncoder().encode(text);
-  for (let index = 0; index < bytes.length; index += 1) {
-    binary += String.fromCharCode(bytes[index]);
-  }
-  return btoa(binary);
-}
-
-function base64DecodeUtf8(text) {
-  const binary = atob(String(text || "").replace(/\s/g, ""));
-  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-  return new TextDecoder().decode(bytes);
-}
-
 function fedexApplyWeek(eiaWeekEndDate) {
   const endDate = new Date(`${eiaWeekEndDate}T00:00:00Z`);
   const day = endDate.getUTCDay();
@@ -240,77 +220,7 @@ async function runCheck(env) {
   return payload;
 }
 
-async function githubRequest(env, path, options = {}) {
-  const owner = env.GITHUB_OWNER || DEFAULT_GITHUB_OWNER;
-  const repo = env.GITHUB_REPO || DEFAULT_GITHUB_REPO;
-  const url = `https://api.github.com/repos/${owner}/${repo}${path}`;
-  const response = await fetch(url, {
-    signal: AbortSignal.timeout(15000),
-    ...options,
-    headers: {
-      "accept": "application/vnd.github+json",
-      "authorization": `Bearer ${env.GITHUB_TOKEN}`,
-      "content-type": "application/json",
-      "user-agent": "fedex-fuel-surcharge-worker",
-      "x-github-api-version": "2022-11-28",
-      ...(options.headers || {}),
-    },
-  });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(`GitHub API HTTP ${response.status}`);
-  }
-  return body;
-}
-
-function buildRateConfigFromPayload(currentConfig, payload) {
-  const nextFuelItem = {
-    start_date: payload.fedex_apply_week.start_date,
-    end_date: payload.fedex_apply_week.end_date,
-    label: payload.fedex_apply_week.label,
-    fedex_fuel_rate: Number((payload.fedex_fuel_rate_percent / 100).toFixed(6)),
-    fuel_buffer_rate: Number((payload.fuel_buffer_percent / 100).toFixed(6)),
-    default_fuel_rate: Number((payload.tool_fuel_rate_percent / 100).toFixed(6)),
-  };
-  const existingSchedule = Array.isArray(currentConfig.fuel_schedule)
-    ? currentConfig.fuel_schedule
-    : [];
-  const fuelSchedule = [
-    ...existingSchedule.filter((item) => item.start_date !== nextFuelItem.start_date),
-    nextFuelItem,
-  ]
-    .sort((a, b) => String(a.start_date).localeCompare(String(b.start_date)))
-    .slice(-4);
-
-  return {
-    ...currentConfig,
-    web_version: todayInBeijing(),
-    fuel_effective_label: nextFuelItem.label,
-    fedex_fuel_rate: nextFuelItem.fedex_fuel_rate,
-    fuel_buffer_rate: nextFuelItem.fuel_buffer_rate,
-    default_fuel_rate: nextFuelItem.default_fuel_rate,
-    fuel_schedule: fuelSchedule,
-    fuel_update_method: "Auto updated by Cloudflare Worker from EIA weekly USGC price and FedEx fuel table.",
-    updated_at: todayInBeijing(),
-  };
-}
-
-function fuelConfigChanged(currentConfig, nextConfig) {
-  // An already staged week is authoritative even if legacy root fields lag.
-  const published = currentConfig.fuel_schedule?.find(item => item.label === nextConfig.fuel_effective_label);
-  const next = nextConfig.fuel_schedule.find(item => item.label === nextConfig.fuel_effective_label);
-  if (published && next && Object.keys(next).every(key => next[key] === published[key])) return false;
-  const currentSchedule = JSON.stringify(currentConfig.fuel_schedule || []);
-  const nextSchedule = JSON.stringify(nextConfig.fuel_schedule || []);
-  return (
-    currentConfig.fuel_effective_label !== nextConfig.fuel_effective_label ||
-    Number(currentConfig.fedex_fuel_rate) !== Number(nextConfig.fedex_fuel_rate) ||
-    Number(currentConfig.default_fuel_rate) !== Number(nextConfig.default_fuel_rate) ||
-    currentSchedule !== nextSchedule
-  );
-}
-
-function validatePublishableFuelPayload(payload) {
+function validateFuelPayload(payload) {
   if (payload.status !== "OK") return payload.note || "Fuel check status is not OK.";
   if (!payload.fedex_apply_week?.label) return "FedEx apply week is missing.";
   if (!Number.isFinite(payload.fedex_fuel_rate_percent)) return "FedEx fuel rate is missing.";
@@ -328,53 +238,6 @@ function validatePublishableFuelPayload(payload) {
     return "Fuel rates are inconsistent.";
   }
   return "";
-}
-
-async function publishFuelConfigIfChanged(env, payload) {
-  const validationError = validatePublishableFuelPayload(payload);
-  if (validationError) {
-    return { status: "SKIPPED", reason: validationError };
-  }
-  if (!env.GITHUB_TOKEN) {
-    return { status: "SKIPPED", reason: "GITHUB_TOKEN is not configured." };
-  }
-
-  const branch = env.GITHUB_BRANCH || DEFAULT_GITHUB_BRANCH;
-  try {
-    const currentFile = await githubRequest(
-      env,
-      `/contents/${RATE_CONFIG_PATH}?ref=${encodeURIComponent(branch)}`
-    );
-    const currentConfig = JSON.parse(base64DecodeUtf8(currentFile.content));
-    const currentStart = String(currentConfig.fuel_effective_label || "").slice(0, 10);
-    if (currentStart > payload.fedex_apply_week.start_date) {
-      return { status: "SKIPPED", reason: "Refusing to replace a newer fuel week." };
-    }
-    const nextConfig = buildRateConfigFromPayload(currentConfig, payload);
-    if (!fuelConfigChanged(currentConfig, nextConfig)) {
-      return { status: "UNCHANGED", reason: "rate_config.json already has current fuel values." };
-    }
-
-    const nextText = `${JSON.stringify(nextConfig, null, 2)}\n`;
-    const updatedFile = await githubRequest(env, `/contents/${RATE_CONFIG_PATH}`, {
-      method: "PUT",
-      body: JSON.stringify({
-        message: `Update FedEx fuel surcharge ${nextConfig.fuel_effective_label}`,
-        content: base64EncodeUtf8(nextText),
-        sha: currentFile.sha,
-        branch,
-      }),
-    });
-    return {
-      status: "UPDATED",
-      path: RATE_CONFIG_PATH,
-      branch,
-      commit_sha: updatedFile.commit?.sha || "",
-      html_url: updatedFile.commit?.html_url || "",
-    };
-  } catch (error) {
-    return { status: "ERROR", reason: String(error?.message || error) };
-  }
 }
 
 function publicFuelPayload(payload) {
@@ -399,13 +262,13 @@ async function readCachedFuelPayload() {
   const response = await caches.default.match(new Request(FUEL_CACHE_URL));
   if (!response) return null;
   const payload = await response.json();
-  return validatePublishableFuelPayload(payload) ||
+  return validateFuelPayload(payload) ||
     payload.fedex_apply_week.end_date < todayInBeijing()
     ? null : { ...payload, cache_status: "HIT" };
 }
 
 async function writeCachedFuelPayload(payload) {
-  if (!globalThis.caches?.default || validatePublishableFuelPayload(payload)) return null;
+  if (!globalThis.caches?.default || validateFuelPayload(payload)) return null;
   const publicPayload = {
     ...publicFuelPayload(payload),
     cache_status: "REFRESHED",
@@ -438,28 +301,6 @@ async function refreshFuelPayload(request, env) {
   return jsonResponse((await writeCachedFuelPayload(payload)) || publicFuelPayload(payload));
 }
 
-async function publishFuelPayload(request, env) {
-  if (request.method !== "POST") return methodNotAllowed();
-  if (!authorized(request, env)) {
-    return jsonResponse({ error: "Unauthorized" }, 401);
-  }
-  const payload = await runCheck(env);
-  payload.github_update = await publishFuelConfigIfChanged(env, payload);
-  await writeCachedFuelPayload(payload);
-  logFuelUpdate(payload.github_update?.status === "ERROR" ? "error" : "info", {
-    msg: "manual_publish_finished",
-    fuel_status: payload.status,
-    fuel_week: payload.fedex_apply_week?.label || null,
-    fedex_fuel_rate_percent: payload.fedex_fuel_rate_percent ?? null,
-    tool_fuel_rate_percent: payload.tool_fuel_rate_percent ?? null,
-    github_update_status: payload.github_update?.status || null,
-    github_update_reason: payload.github_update?.reason || null,
-    commit_sha: payload.github_update?.commit_sha || null,
-  });
-  return jsonResponse(payload, payload.github_update.status === "ERROR" ? 502
-    : payload.github_update.status === "SKIPPED" ? 409 : 200);
-}
-
 function methodNotAllowed() {
   return jsonResponse({ error: "Use POST." }, 405, { allow: "POST" });
 }
@@ -479,9 +320,6 @@ export default {
     if (url.pathname === "/refresh-fuel-current") {
       return refreshFuelPayload(request, env);
     }
-    if (url.pathname === "/publish-fuel-config") {
-      return publishFuelPayload(request, env);
-    }
     if (url.pathname !== "/") return jsonResponse({ error: "Not found." }, 404);
 
     return jsonResponse({
@@ -490,40 +328,6 @@ export default {
       manual_test: "GET /check (Bearer authentication)",
       fuel_current: "/fuel-current",
       refresh_fuel_current: "POST /refresh-fuel-current (Bearer authentication)",
-      publish_fuel_config: "POST /publish-fuel-config (Bearer authentication)",
-      schedule: "Monday 08:00, 10:00 and 12:00 Asia/Shanghai",
     });
-  },
-
-  async scheduled(event, env, ctx) {
-    ctx.waitUntil(
-      (async () => {
-        try {
-          const payload = await runCheck(env);
-          payload.github_update = await publishFuelConfigIfChanged(env, payload);
-          await writeCachedFuelPayload(payload);
-          logFuelUpdate(["ERROR", "SKIPPED"].includes(payload.github_update.status) ? "error" : "info", {
-            msg: "scheduled_publish_finished",
-            cron: event?.cron || null,
-            fuel_status: payload.status,
-            fuel_week: payload.fedex_apply_week?.label || null,
-            fedex_fuel_rate_percent: payload.fedex_fuel_rate_percent ?? null,
-            tool_fuel_rate_percent: payload.tool_fuel_rate_percent ?? null,
-            github_update_status: payload.github_update?.status || null,
-            github_update_reason: payload.github_update?.reason || null,
-            fuel_error: payload.fetch_error || null,
-            commit_sha: payload.github_update?.commit_sha || null,
-          });
-        } catch (error) {
-          const message = String(error?.message || error);
-          logFuelUpdate("error", {
-            msg: "scheduled_publish_failed",
-            cron: event?.cron || null,
-            error: message,
-          });
-          throw error;
-        }
-      })()
-    );
   },
 };

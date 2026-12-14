@@ -74,7 +74,7 @@ python3 scripts/08_health_check.py
 
 ```text
 Worker 旧 → 燃油算法 / 数据源 / Cron 问题
-Worker 新、GitHub 旧 → Worker → GitHub 发布问题
+Worker 新、GitHub 旧 → 查 GitHub 燃油同步任务及配置提交
 GitHub 新、网页旧 → Vercel 自动部署或缓存问题
 ECB 参考日期旧 → 查看 ECB 原始源是否已发布新日期
 ```

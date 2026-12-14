@@ -3,8 +3,8 @@ main = "src/index.mjs"
 compatibility_date = "2026-05-24"
 
 [triggers]
-# Cloudflare cron uses UTC. These are Monday 08:00, 10:00 and 12:00 in Asia/Shanghai.
-crons = ["0 0 * * MON", "0 2 * * MON", "0 4 * * MON"]
+# Retire the legacy publisher's production triggers on deploy.
+crons = []
 
 [vars]
 FUEL_BUFFER_RATE = "0.03"

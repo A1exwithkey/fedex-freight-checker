@@ -58,7 +58,7 @@ Excel 和 Streamlit 版本只作为历史验证资产，不再作为生产入口
 
 - Vercel：网页部署
 - GitHub：代码和配置版本
-- Cloudflare Worker：燃油费定时检查和自动发布
+- Cloudflare Worker：燃油费查询和缓存；GitHub Actions 负责定时检查与发布
 - Supabase：访问和试算统计
 - Cloudflare 日志：燃油检查和发布记录
 - ECB：参考汇率。核价页使用可编辑的 6.5 默认值

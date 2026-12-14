@@ -9,13 +9,13 @@
 - 网页：Vercel / Next.js，目录 `vercel_app/`
 - 运行数据：`vercel_app/data/fedex_ip_ie_data.json` 和 `vercel_app/data/rate_config.json`
 - 统计：Vercel API 写入 Supabase
-- 燃油费：Cloudflare Worker 定时检查，变化时更新 GitHub，Vercel 自动部署
+- 燃油费：GitHub Actions 定时检查，变化时更新配置，Vercel 自动部署。Cloudflare Worker 仅提供查询。
 
 长期维护前提：
 
 - `vercel_app/` 必须被 Git 跟踪并推送到 GitHub。
 - Vercel 项目必须连接 GitHub 仓库，Root Directory 为 `vercel_app`。
-- Cloudflare Worker 必须更新 `vercel_app/data/rate_config.json`。
+- GitHub Actions 是自动更新 `vercel_app/data/rate_config.json` 的唯一写入方。
 - 不再用手动 `vercel deploy` 快照作为长期生产发布方式。
 
 ## 常规更新流程
@@ -71,16 +71,16 @@ npm run build
 
 自动检查方式：
 
-1. Cloudflare Worker 读取 EIA 官方 USGC kerosene-type jet fuel 周价格。
+1. GitHub Actions 直接读取 EIA 预存下周，缺本周缓存时可通过 Cloudflare 查询。
 2. 套用 FedEx APAC 燃油附加费表。
 3. 计算 FedEx 官网燃油费和官网 +3% 后的工具值。
-4. 如果配置变化，Worker 通过 GitHub API 更新 `vercel_app/data/rate_config.json`。
+4. 如果配置变化，由 GitHub Actions 更新 `vercel_app/data/rate_config.json`。
 5. GitHub 有新 commit 后，Vercel 自动部署。
-6. Cloudflare 运行日志记录检查结果和 GitHub 更新结果。
+6. GitHub Actions 日志记录检查和更新结果。
 
 当前定时：
 
-- Cloudflare Worker：Cron 用 `MON` 指定北京时间周一 08:00、10:00、12:00。具体表达式与验收方法见 Worker README。
+- Cloudflare Worker 不再使用 Cron，查询接口仍提供本周费率。
 - GitHub Actions watchdog：北京时间周一 08:23、10:43、12:23、14:43、16:23、18:43、20:23、22:43，以及周二至周五 08:23。
 - 提前准备：每天北京时间 07:17、16:17；也可手动运行 watchdog 的 `prepare-next` 模式。只预存有匹配 EIA 观测的下周费率，未变化不写；不改变当周报价，到日由网页自动选用。
 
