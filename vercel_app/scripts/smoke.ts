@@ -2,11 +2,38 @@ import fedexData from "../data/fedex_ip_ie_data.json";
 import assert from "node:assert/strict";
 import rateConfig from "../data/rate_config.json";
 import { DEFAULT_EXCHANGE_RATE, DEFAULT_MARKUP, calculateQuote, lookupCountry } from "../lib/calculator";
+import { activeFuelConfig, todayIso } from "../lib/fuel-config";
 import { seasonalEffectiveDate } from "../lib/seasonal-surcharge";
 import type { FedExData, RateConfig, ServiceType } from "../lib/types";
 
 const data = fedexData as FedExData;
 const config = rateConfig as RateConfig;
+
+const stagedFuel = {
+  start_date: "2026-12-21",
+  end_date: "2026-12-27",
+  label: "2026-12-21 至 2026-12-27",
+  fedex_fuel_rate: 0.4,
+  fuel_buffer_rate: 0.03,
+  default_fuel_rate: 0.43
+};
+const fuelTimingConfig: RateConfig = {
+  ...config,
+  fuel_effective_label: "2026-12-14 至 2026-12-20",
+  fedex_fuel_rate: 0.4175,
+  fuel_buffer_rate: 0.03,
+  default_fuel_rate: 0.4475,
+  fuel_schedule: [stagedFuel]
+};
+const beforeMonday = todayIso(new Date("2026-12-20T15:59:59Z"));
+const atMonday = todayIso(new Date("2026-12-20T16:00:00Z"));
+assert.equal(beforeMonday, "2026-12-20");
+assert.equal(atMonday, "2026-12-21");
+assert.equal(activeFuelConfig(fuelTimingConfig, beforeMonday).default_fuel_rate, 0.4475);
+assert.equal(activeFuelConfig(fuelTimingConfig, atMonday).default_fuel_rate, stagedFuel.default_fuel_rate);
+assert.equal(activeFuelConfig(fuelTimingConfig, atMonday).fuel_effective_label, stagedFuel.label);
+assert.equal(activeFuelConfig({ ...fuelTimingConfig, fuel_schedule: [] }, atMonday).endDate, "2026-12-20");
+console.log("Staged fuel switches at Monday midnight in Beijing without a new deployment.");
 
 const fixtureFuelRate = 0.52;
 

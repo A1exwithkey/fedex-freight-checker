@@ -171,11 +171,11 @@ Final USD = (Base Freight CNY + Seasonal Surcharge CNY) × (1 + Fuel Rate) × (1
 
 ## 燃油费自动更新
 
-`cloudflare/fuel-surcharge-worker/` 用于定时检查燃油费：
+`cloudflare/fuel-surcharge-worker/` 和 GitHub watchdog 配合定时检查燃油费：
 
 1. 读取 EIA 官方 USGC 航空燃油周价格
 2. 套用 FedEx APAC 燃油附加费表
-3. 生成当前适用周和下一适用周的燃油配置
+3. Worker 处理当前适用周，GitHub watchdog 提前准备下一适用周
 4. 如果配置变化，提交 GitHub
 5. Vercel 连接 GitHub 后，监听 GitHub commit 自动部署
 6. Cloudflare 运行日志记录抓取和发布状态
@@ -214,7 +214,7 @@ python3 scripts/08_health_check.py
 燃油自动化兜底：
 
 - Cloudflare Worker：Cron 用 `MON` 明确指定北京时间周一 08:00、10:00、12:00，避免数字 `1` 被解释为周日。
-- GitHub 周五至周日北京时间 16:17 尝试用 EIA 官方周价预存下周费率，只更新 `fuel_schedule`。没有匹配数据就不写；网页到下周一才启用。
+- GitHub 每天北京时间 07:17、16:17 检查 EIA 官方周价，数据可用即预存下周费率，只更新 `fuel_schedule`。数据未公布或未变化时不产生提交；网页到生效日才启用。
 - GitHub Actions watchdog：北京时间周一 08:23、10:43、12:23、14:43、16:23、18:43、20:23、22:43，周二至周五 08:23。仅当本周费率未写入时才查询 Worker 并尝试同步 `rate_config.json`；手动运行始终复查。
 - Cron 计划时间不等于实际成功时间；每周核对 Worker、GitHub Actions、仓库配置和线上部署结果。
 
