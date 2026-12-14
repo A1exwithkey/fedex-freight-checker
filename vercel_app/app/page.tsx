@@ -4,6 +4,7 @@ import { track } from "@vercel/analytics";
 import { useEffect, useMemo, useRef, useState } from "react";
 import fedexData from "../data/fedex_ip_ie_data.json";
 import rateConfig from "../data/rate_config.json";
+import demandSchedule from "../data/demand_schedule.json";
 import { APP_RELEASE_DATE, APP_VERSION } from "../lib/app-release";
 import {
   DEFAULT_COUNTRY_LABEL,
@@ -14,10 +15,15 @@ import {
 } from "../lib/calculator";
 import { activeFuelConfig, todayIso } from "../lib/fuel-config";
 import type { FedExData, QuoteResult, RateConfig, ServiceType } from "../lib/types";
-import { seasonalEffectiveDate } from "../lib/seasonal-surcharge";
+import { seasonalEffectiveDate, seasonalVersion } from "../lib/seasonal-surcharge";
 
 const data = fedexData as FedExData;
 const config = rateConfig as RateConfig;
+// Deployment checks need to see staged versions even before client-side date selection.
+const fuelVersions = config.fuel_schedule?.map(row =>
+  [row.start_date, row.end_date, percent(row.fedex_fuel_rate), percent(row.default_fuel_rate)].join(":")
+).join("|");
+const demandVersions = demandSchedule.map(row => [row.start, row.end ?? "", row.sha256].join(":")).join("|");
 
 type StatsSnapshot = {
   status: "OK" | "Not Configured" | "Need Review";
@@ -48,11 +54,12 @@ export default function Home() {
   const options = useMemo(() => dropdownOptions(data), []);
   const [asOfDate, setAsOfDate] = useState(config.web_version);
   const activeFuel = useMemo(() => activeFuelConfig(config, asOfDate), [asOfDate]);
-  const previousDefaultFuel = useRef(activeFuel.default_fuel_rate);
   const [selectedCountry, setSelectedCountry] = useState(DEFAULT_COUNTRY_LABEL);
   const [manualCountry, setManualCountry] = useState("");
   const [weightInput, setWeightInput] = useState("10.00");
-  const [fuelRateInput, setFuelRateInput] = useState((activeFuel.default_fuel_rate * 100).toFixed(2));
+  const [fuelOverride, setFuelOverride] = useState<string | null>(null);
+  const defaultFuelInput = (activeFuel.default_fuel_rate * 100).toFixed(2);
+  const fuelRateInput = fuelOverride ?? defaultFuelInput;
   const [redundancyInput, setRedundancyInput] = useState<string>(() =>
     String(Number(((DEFAULT_MARKUP - 1) * 100).toFixed(2)))
   );
@@ -67,17 +74,15 @@ export default function Home() {
   });
 
   useEffect(() => {
-    setAsOfDate(todayIso());
-    const timer = window.setInterval(() => setAsOfDate(todayIso()), 60_000);
-    return () => window.clearInterval(timer);
+    const checkDate = () => setAsOfDate(todayIso());
+    checkDate();
+    const timer = window.setInterval(checkDate, 60_000);
+    document.addEventListener("visibilitychange", checkDate);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", checkDate);
+    };
   }, []);
-
-  useEffect(() => {
-    const previous = (previousDefaultFuel.current * 100).toFixed(2);
-    const next = (activeFuel.default_fuel_rate * 100).toFixed(2);
-    setFuelRateInput((current) => current === previous ? next : current);
-    previousDefaultFuel.current = activeFuel.default_fuel_rate;
-  }, [activeFuel.default_fuel_rate]);
 
   async function sendStatsEvent(type: "visit" | "quote", status?: "OK" | "Need Review") {
     try {
@@ -119,6 +124,7 @@ export default function Home() {
   const fuelExpired = !activeFuel.endDate || activeFuel.endDate < asOfDate;
   const usingDefaultFuel = fuelRate === Number(activeFuel.default_fuel_rate.toFixed(4));
   const activeSeasonalDate = seasonalEffectiveDate(asOfDate);
+  const seasonalEnd = seasonalVersion(asOfDate)?.end;
   const results = (["IP", "IE"] as ServiceType[]).map((serviceType) =>
     calculateQuote(data, {
       asOfDate,
@@ -157,7 +163,7 @@ export default function Home() {
   }, [quoteRevision, allOk]);
 
   return (
-    <main className="page-shell">
+    <main className="page-shell" data-fuel-versions={fuelVersions} data-demand-versions={demandVersions}>
       <header className="topbar">
         <h1>
           FedEx 运费核价助手 <span className="version-badge">{APP_VERSION}</span>
@@ -317,10 +323,13 @@ export default function Home() {
                     value={fuelRateInput}
                     aria-invalid={!fuelValid}
                     onBlur={() => {
-                      if (Number.isFinite(fuelRate) && fuelRate >= 0) setFuelRateInput((fuelRate * 100).toFixed(2));
+                      if (fuelValid) {
+                        const formatted = (fuelRate * 100).toFixed(2);
+                        setFuelOverride(formatted === defaultFuelInput ? null : formatted);
+                      }
                     }}
                     onChange={(event) => {
-                      setFuelRateInput(event.target.value);
+                      setFuelOverride(event.target.value);
                       markQuoteChanged();
                     }}
                   />
@@ -362,6 +371,9 @@ export default function Home() {
               {primaryResult.matchedCountry} · {Number.isFinite(weightKg) ? weightKg.toFixed(2) : "0.00"} kg · Zone {primaryResult.ipZone}
             </div>
           </div>
+          {seasonalEnd && seasonalEnd < asOfDate && (
+            <p className="quote-warning" role="status">旺季附加费已到期，待核实新版费率后恢复报价。</p>
+          )}
           {fuelExpired && (
             <p className="quote-warning" role="status">
               {usingDefaultFuel ? "燃油费周期已过期，当前报价沿用上次费率。" : "燃油费周期已过期，当前报价使用手动输入费率。"}请在正式报价前核实。

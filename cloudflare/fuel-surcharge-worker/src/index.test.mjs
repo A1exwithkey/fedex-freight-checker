@@ -33,6 +33,8 @@ test("scheduled current week publishes once and skips an unchanged config", asyn
     return Response.json({ content: Buffer.from(JSON.stringify(config)).toString("base64"), sha: "previous" });
   });
   await scheduled();
+  config.fuel_effective_label = "2026-11-23 至 2026-11-29";
+  config.default_fuel_rate = 0.50;
   await scheduled();
   assert.equal(writes, 1);
   assert.equal(config.fuel_schedule.at(-1).start_date, "2026-11-30");

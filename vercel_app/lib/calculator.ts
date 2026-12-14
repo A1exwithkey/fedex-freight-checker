@@ -154,7 +154,7 @@ export function calculateQuote(data: FedExData, input: QuoteInput): QuoteResult 
   }).format(new Date());
   const seasonal = seasonalRateFor(country, input.serviceType, asOfDate);
   const demandRate = numeric(seasonal.rate);
-  const demandMinimum = numeric(country.demand_minimum_cny);
+  const demandMinimum = numeric(seasonal.minimum);
   const ipZone = String(country.ip_zone);
   const matchedCountry = String(country.canonical_country_region);
   const demandRegion =

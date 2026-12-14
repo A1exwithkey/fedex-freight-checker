@@ -7,7 +7,7 @@
 ## 当前状态
 
 - 版本：UI v3.4。燃油配置的适用周见 `vercel_app/data/rate_config.json`，生产版本以 Vercel 部署记录为准。
-- 旺季附加费：2026-09-20 及以前按 2026-09-02 版，2026-09-21 起按新版；打开的页面每分钟复查北京时间日期。此前代码构建会直接采用新版；当前线上构建身份未复核，部署并验收前请勿把线上估算视作已按旧费率计算。
+- 旺季附加费：2026-09-21 起使用 `vercel_app/data/demand_schedule.json`，此前保留 09-02 规则。报价按北京时间选择版本，已打开页面每分钟及切回前台时复查本地日期。
 - 是否在用：在用，本机 `PROJECT_INVENTORY.md` 真值表标记为当前线上主线；本地旧仓库 `fedex-freight-checker` 已归档。
 - 入口：主网址 <https://microsensor-fedex.vercel.app/>、备用网址 <https://vercelapp-brown-mu.vercel.app/>。统计可用性取决于部署的 Supabase 环境配置。
 - 上下游：上游为 `data_raw/` FedEx 协议价 / 旺季附加费 / 燃油表 PDF 与 EIA USGC 周价格（经 Cloudflare Worker 读取）；运行时数据为 `vercel_app/data/*.json`；下游为 Vercel 部署（GitHub push 自动触发）和 Supabase 使用统计。
@@ -130,7 +130,7 @@ Final USD = (Base Freight CNY + Seasonal Surcharge CNY) × (1 + Fuel Rate) × (1
 
 - 网页版本：UI v3.4（2026-12-07）。费率配置版本日期见 `rate_config.json` 的 `web_version`。
 - IP / IE 协议价：2026-01-05
-- 旺季附加费：本地代码按北京时间日期选择，2026-09-21 前使用 2026-09-02 版，此后使用 2026-09-21 版
+- 旺季附加费：按日期从公告版本表取 IP/IE 单价及最低收费；协议表仍负责目的地和分区。
 - 燃油冗余：官网燃油费 + 3%
 - 燃油周期和费率见 `vercel_app/data/rate_config.json`。过期时页面提示复核，保留上次费率供估算。
 - 汇率：默认 1 USD = 6.5 CNY。手动输入即时改变 USD 报价，CNY 明细保持原计算结果。刷新恢复默认值。ECB 接口用于独立参考与运维诊断。
@@ -169,6 +169,13 @@ Final USD = (Base Freight CNY + Seasonal Surcharge CNY) × (1 + Fuel Rate) × (1
 - Supabase 统计用于网页底部的业务计数。
 - 这两套统计口径不同，不要混用。
 
+## 旺季附加费自动更新
+
+- GitHub Actions 的 `rate-audit.yml` 计划每天北京时间 07:37、16:37 读取 [FedEx 中国公告](https://www.fedex.com/en-cn/shipping/surcharges/demand-surcharge.html)。仅解析官方中国大陆英文版人民币出口列，不使用 ImportOne、G3P、美元版或搜索摘要。
+- `scripts/demand_watchdog.py` 从 PDF 第一页读金额和生效区间，从说明页核验最低收费、产品定义与区域范围；按生效日保存文件链接和 SHA-256。公告中没有截止日时由下一版接替。明确过期但无接续版本时暂停报价。访问被拒、模板变化、异常涨跌、同日价格冲突或日期断档时任务失败，不覆盖旧表。未给截止日的旧表在公告不可用时可能滞后，需查看 Actions 失败记录。
+- 定时或手动 `publish` 仅在变更且回归通过时发布版本表，不写协议数据。手动 `verify` 只在临时运行环境验证；`health` 只检查线上。已有旧标签页不下载新部署，跨周自动生效的前提是页面已加载包含下期数据的版本。
+- 离线测试：Python 3.12 安装 `pypdf==6.21.4`，执行 `python -B -m unittest discover -s scripts`、`npm --prefix vercel_app run smoke`。联网试读：`python scripts/demand_watchdog.py`。补录时用可重复的 `--pdf-url` 指定官方英文 PDF，只有显式加 `--write` 才改本地表。旧脚本 04 供历史 Excel 流程使用，不生成线上版本表。
+
 ## 燃油费自动更新
 
 `cloudflare/fuel-surcharge-worker/` 和 GitHub watchdog 配合定时检查燃油费：
@@ -182,7 +189,7 @@ Final USD = (Base Freight CNY + Seasonal Surcharge CNY) × (1 + Fuel Rate) × (1
 
 当前策略：
 
-- 燃油费提前写入 `fuel_schedule`
+- 燃油费提前写入 `fuel_schedule`，保留最近四条，历史可通过 Git 回溯。页面、去重和健康检查优先按适用周读计划，根字段仅兼容旧配置。
 - 到生效日期当天，网页按北京时间自动切换当前适用燃油费
 - 网页打开时不实时抓 FedEx 或 EIA，避免首屏变慢
 
@@ -205,8 +212,8 @@ python3 scripts/08_health_check.py
 该脚本会检查：
 
 - Worker 当前燃油费
-- GitHub `rate_config.json`
-- 线上网页显示
+- GitHub 燃油与旺季计划、线上 HTML 携带的当前及待生效版本；周日缺少下周燃油视为异常。每天北京时间 09:30 计划执行。
+- 官方燃油表公告链接变更时报告复核；`NO_TABLE_LINK` 或 `UNAVAILABLE` 不代表已确认官方对照表仍有效。
 - 核价页面默认汇率及 ECB 参考接口状态
 
 若结果不是 `OK`，优先按脚本输出定位链路断点。
@@ -216,7 +223,7 @@ python3 scripts/08_health_check.py
 - Cloudflare Worker：Cron 用 `MON` 明确指定北京时间周一 08:00、10:00、12:00，避免数字 `1` 被解释为周日。
 - GitHub 每天北京时间 07:17、16:17 检查 EIA 官方周价，数据可用即预存下周费率，只更新 `fuel_schedule`。数据未公布或未变化时不产生提交；网页到生效日才启用。
 - GitHub Actions watchdog：北京时间周一 08:23、10:43、12:23、14:43、16:23、18:43、20:23、22:43，周二至周五 08:23。仅当本周费率未写入时才查询 Worker 并尝试同步 `rate_config.json`；手动运行始终复查。
-- Cron 计划时间不等于实际成功时间；每周核对 Worker、GitHub Actions、仓库配置和线上部署结果。
+- 本周未入库且 Worker 无法提供有效结果时，定时补查直接使用 EIA。Cron 为计划时间，不保证准点执行。Cloudflare Worker 的发布独立于仓库推送。
 
 ## 当前风险点
 

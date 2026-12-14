@@ -15,7 +15,8 @@ source = runpy.run_path(str(Path(__file__).with_name("06_check_fedex_fuel_offici
 
 class FuelWatchdogTest(unittest.TestCase):
     def setUp(self):
-        self.config = {"fuel_effective_label": "2026-11-23 至 2026-11-29", "default_fuel_rate": 0.52,
+        self.config = {"fuel_effective_label": "2026-11-23 至 2026-11-29", "default_fuel_rate": 0.515,
+                       "fedex_fuel_rate": 0.485, "fuel_buffer_rate": 0.03,
                        "default_exchange_rate": 6.5}
         self.current = {
             "status": "OK",
@@ -86,7 +87,14 @@ class FuelWatchdogTest(unittest.TestCase):
         self.assertAlmostEqual(staged["fuel_schedule"][-1]["default_fuel_rate"], 0.4625)
         self.assertEqual(stage_next_week(staged, next_payload, monday)[1], "UNCHANGED")
         self.assertFalse(sync_config(staged, self.current, sunday)[1])
-        self.assertEqual(sync_config(staged, next_payload, monday)[0]["default_fuel_rate"], 0.4625)
+        self.assertEqual(sync_config(staged, next_payload, monday), (staged, False))
+        self.assertEqual(watchdog["published_week"](staged, monday)["default_fuel_rate"], 0.4625)
+        clock = Mock(wraps=datetime)
+        clock.now.return_value = datetime(2026, 12, 7, 0, 1)
+        fetch = Mock()
+        with patch.dict(main.__globals__, {"datetime": clock, "load_json": Mock(return_value=staged), "fetch_text": fetch}):
+            self.assertEqual(main(skip_if_current=True), 0)
+        fetch.assert_not_called()
 
     def test_staging_missing_week_or_invalid_rates_does_not_overwrite(self):
         monday = date(2026, 12, 7)
@@ -94,6 +102,30 @@ class FuelWatchdogTest(unittest.TestCase):
         invalid = {**self.current, "tool_fuel_rate_percent": 0}
         with self.assertRaisesRegex(ValueError, "invalid or inconsistent"):
             stage_next_week(self.config, invalid, date(2026, 11, 30))
+
+    def test_worker_outage_uses_current_eia_only(self):
+        clock = Mock(wraps=datetime)
+        clock.now.return_value = datetime(2026, 12, 1)
+        html = ("<tr><td class='B6'>&nbsp;&nbsp;2026-Nov</td>"
+                "<td class='B5'>11/20&nbsp;</td><td class='B3'>4.028&nbsp;</td></tr>")
+        save = Mock()
+        with patch.dict(main.__globals__, {"datetime": clock, "load_json": Mock(return_value=self.config),
+                        "fetch_text": Mock(side_effect=[RuntimeError(), html]), "save_json": save}):
+            main(skip_if_current=True)
+        self.assertEqual(save.call_args.args[1]["fuel_effective_label"], self.current["fedex_apply_week"]["label"])
+
+    def test_deployed_schedule_not_stale_rendered_text(self):
+        health = runpy.run_path(str(Path(__file__).with_name("08_health_check.py")))
+        current, _ = sync_config(self.config, self.current, self.today)
+        current["fuel_effective_label"] = self.config["fuel_effective_label"]
+        version = {"start": "2026-11-30", "end": None, "sha256": "example"}
+        html = ('data-fuel-versions="2026-11-30:2026-12-06:48.50%:51.50%" '
+                'data-demand-versions="2026-11-30::example"')
+        verify = health["verify_schedules"]
+        self.assertTrue(all(r.ok for r in verify(current, [version], html, self.today)))
+        future = {**version, "start": "2026-12-07"}
+        self.assertFalse(all(r.ok for r in verify(current, [version, future], html, self.today)))
+        self.assertFalse(all(r.ok for r in verify(current, [version], html, date(2026, 12, 6))))
 
 
 if __name__ == "__main__":

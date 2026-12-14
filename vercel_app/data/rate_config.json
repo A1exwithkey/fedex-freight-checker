@@ -1,7 +1,6 @@
 {
   "web_version": "2026-12-14",
   "ip_rate_effective_date": "2026-01-05",
-  "seasonal_surcharge_effective_date": "2026-09-21",
   "fuel_effective_label": "2026-12-14 至 2026-12-20",
   "fedex_fuel_rate": 0.4175,
   "fuel_buffer_rate": 0.03,

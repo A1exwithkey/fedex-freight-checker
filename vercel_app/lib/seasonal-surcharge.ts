@@ -1,4 +1,5 @@
 import type { AliasRow, ServiceType } from "./types";
+import schedule from "../data/demand_schedule.json";
 
 // Historical 2026-09-02 mainland-export rates from commit 13245e6, before the 2026-09-21 PDF takes effect.
 const previousRates: Record<string, { region: string; ip: number; ie: number }> = {
@@ -18,22 +19,28 @@ const previousRates: Record<string, { region: string; ip: number; ie: number }> 
   VIETNAM: { region: "越南", ip: 0, ie: 0 }
 };
 
+export function seasonalVersion(asOfDate: string) {
+  return schedule.filter(row => row.start <= asOfDate).at(-1);
+}
+
 export function seasonalEffectiveDate(asOfDate: string): string {
-  return asOfDate < "2026-09-21" ? "2026-09-02" : "2026-09-21";
+  return seasonalVersion(asOfDate)?.start ?? "2026-09-02";
 }
 
 export function seasonalRateFor(country: AliasRow, service: ServiceType, asOfDate: string) {
-  if (seasonalEffectiveDate(asOfDate) === "2026-09-21") {
+  const version = seasonalVersion(asOfDate);
+  if (version) {
+    const rates: Record<string, { ip: number; ie: number }> = version.rates;
+    const entry = rates[country.demand_region_code];
     return {
       region: country.demand_region_cn,
-      rate: service === "IE"
-        ? country.demand_ie_rate_cny_per_kg ?? country.demand_rate_cny_per_kg
-        : country.demand_ip_rate_cny_per_kg ?? country.demand_rate_cny_per_kg
+      minimum: version.minimum,
+      rate: version.end && version.end < asOfDate ? null : entry?.[service === "IE" ? "ie" : "ip"] ?? null
     };
   }
   const code = country.canonical_country_region === "Fiji 斐济" ? "ASIA" : country.demand_region_code;
   const previous = previousRates[code];
   return previous
-    ? { region: previous.region, rate: service === "IE" ? previous.ie : previous.ip }
-    : { region: "Need Review", rate: null };
+    ? { region: previous.region, rate: service === "IE" ? previous.ie : previous.ip, minimum: country.demand_minimum_cny }
+    : { region: "Need Review", rate: null, minimum: null };
 }

@@ -1,0 +1,77 @@
+name: FedEx demand and production checks
+
+on:
+  schedule:
+    - cron: "37 8,23 * * *" # Beijing 16:37 and 07:37
+    - cron: "30 1 * * *" # Beijing 09:30
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        default: verify
+        options: [verify, publish, health]
+        description: "Check PDF without writing, publish validated changes, or verify production"
+
+permissions:
+  contents: read
+
+jobs:
+  demand:
+    if: github.ref == 'refs/heads/main' && (github.event.schedule == '37 8,23 * * *' || inputs.mode == 'verify' || inputs.mode == 'publish')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: fedex-demand
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pypdf==6.21.4
+      - name: Validate official mainland export tables
+        id: validate
+        run: |
+          python -B scripts/demand_watchdog.py --write
+          if ! git diff --quiet -- vercel_app/data/demand_schedule.json; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.validate.outputs.changed == 'true' || inputs.mode == 'verify'
+        with:
+          node-version: 22
+      - name: Run pricing regressions before publishing
+        if: steps.validate.outputs.changed == 'true' || inputs.mode == 'verify'
+        run: |
+          python -B -m unittest discover -s scripts
+          npm --prefix vercel_app ci --ignore-scripts --no-audit --no-fund
+          npm --prefix vercel_app run typecheck
+          npm --prefix vercel_app run smoke
+      - name: Publish only the vetted schedule
+        if: steps.validate.outputs.changed == 'true' && inputs.mode != 'verify'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          path=vercel_app/data/demand_schedule.json
+          sha=$(git rev-parse "HEAD:$path")
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/$path" -f branch=main \
+            -f message="Update FedEx mainland export demand schedule" -f sha="$sha" \
+            -f content="$(base64 -w0 "$path")" --jq .commit.sha
+
+  health:
+    if: github.ref == 'refs/heads/main' && (github.event.schedule == '30 1 * * *' || inputs.mode == 'health')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -B scripts/08_health_check.py

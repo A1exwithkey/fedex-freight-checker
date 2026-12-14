@@ -102,6 +102,23 @@ def validate_rates(item: dict[str, Any]) -> None:
         raise ValueError("Worker fuel rates are invalid or inconsistent.")
 
 
+def published_week(config: dict, today: date) -> dict | None:
+    start = week_start(today)
+    end = start + timedelta(days=6)
+    label = fuel_week_label(start)
+    matches = [row for row in config.get("fuel_schedule", []) if row["start_date"] == str(start)]
+    if matches:
+        row = matches[0]
+        if len(matches) != 1 or row["end_date"] != str(end) or row["label"] != label:
+            raise ValueError(f"Ambiguous or invalid fuel schedule for {label}")
+    elif config.get("fuel_effective_label") == label:
+        row = {**config, "label": label, "start_date": str(start), "end_date": str(end)}
+    else:
+        return None
+    validate_rates(row)
+    return row
+
+
 def merge_schedule(config: dict[str, Any], next_item: dict[str, Any]) -> list[dict[str, Any]]:
     schedule = config.get("fuel_schedule") if isinstance(config.get("fuel_schedule"), list) else []
     merged_schedule = [
@@ -127,6 +144,9 @@ def sync_config(
     current_label = config.get("fuel_effective_label")
     if str(current_label or "")[:10] > next_item["start_date"]:
         raise ValueError("Refusing to replace a newer fuel week.")
+    active = published_week(config, today)
+    if active and all(active.get(key) == val for key, val in next_item.items()):
+        return config, False
     current_default = config.get("default_fuel_rate")
     changed = current_label != next_item["label"] or float(current_default) != float(next_item["default_fuel_rate"])
     merged_schedule = merge_schedule(config, next_item)
@@ -189,12 +209,22 @@ def main(*, skip_if_current: bool = False, prepare_next: bool = False) -> int:
     if prepare_next:
         return prepare_next_week(config, today)
     current_week = fuel_week_label(week_start(today))
-    if skip_if_current and config.get("fuel_effective_label") == current_week:
+    if skip_if_current and published_week(config, today):
         print(json.dumps({"status": "ALREADY_CURRENT", "fuel_week": current_week}, ensure_ascii=False))
         return 0
 
-    worker = json.loads(fetch_text(WORKER_URL))
-    next_config, changed = sync_config(config, worker, today)
+    try:
+        worker = json.loads(fetch_text(WORKER_URL))
+        next_config, changed = sync_config(config, worker, today)
+    except (ValueError, RuntimeError, OSError) as error:
+        if not skip_if_current:
+            raise
+        print(f"Worker unavailable or invalid ({type(error).__name__}); checking EIA directly.", file=sys.stderr)
+        source = runpy.run_path(str(Path(__file__).with_name("06_check_fedex_fuel_official_sources.py")))
+        worker = source["build_payload"](float(config["fuel_buffer_rate"]), as_of=today,
+                                         html=fetch_text(source["EIA_URL"], user_agent="Mozilla/5.0"))
+        next_config, changed = sync_config(config, worker, today)
+        next_config["fuel_update_method"] = "GitHub Actions direct EIA fallback."
 
     if changed:
         save_json(CONFIG_PATH, next_config)

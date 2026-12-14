@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import json
 import re
+import runpy
 import subprocess
 import sys
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -25,6 +27,7 @@ GITHUB_CONFIG_URL = (
 )
 SITE_URL = "https://microsensor-fedex.vercel.app/"
 EXCHANGE_URL = "https://microsensor-fedex.vercel.app/api/exchange-rate"
+CALENDAR = runpy.run_path(str(Path(__file__).with_name("09_sync_fuel_config_from_worker.py")))
 
 
 @dataclass
@@ -80,11 +83,56 @@ def config_percent(value: float | int | None) -> str:
     return f"{float(value) * 100:.2f}%"
 
 
+def deployed_versions(html: str, name: str) -> set[str]:
+    match = re.search(rf'data-{name}-versions="([^"]*)"', html)
+    return set(match[1].split("|")) if match else set()
+
+
+def fuel_table_notice(config):
+    try:
+        html = fetch_text("https://www.fedex.com/en-cn/shipping/surcharges.html")
+    except (OSError, RuntimeError):
+        return "UNAVAILABLE"
+    links = set(re.findall(r'/content/dam/fedex/international/rates/fedex-fuel-table-[\w-]+-apac\.pdf', html))
+    if links - {config["fuel_table_url"].removeprefix("https://www.fedex.com")}:
+        return "REVIEW_NEW_TABLE"
+    if links:
+        return "KNOWN_LINK"
+    return "NO_TABLE_LINK" if "js-fuelsurcharge-config" in html else "UNAVAILABLE"
+
+
+def verify_schedules(config, demand, site_html, day):
+    fuel_versions = deployed_versions(site_html, "fuel")
+    checks = []
+    for offset in (0, 7):
+        row = CALENDAR["published_week"](config, day + timedelta(days=offset))
+        if not row:
+            if offset == 0 or day.weekday() == 6:
+                checks.append(CheckResult(f"fuel_day_plus_{offset}", False, "Missing Beijing week"))
+            continue
+        stamp = ":".join([row["start_date"], row["end_date"], config_percent(row["fedex_fuel_rate"]),
+                          config_percent(row["default_fuel_rate"])])
+        checks.append(CheckResult(f"fuel_day_plus_{offset}", stamp in fuel_versions, stamp))
+    versions = deployed_versions(site_html, "demand")
+    active = next((row for row in reversed(demand) if row["start"] <= str(day)), None)
+    checks.append(CheckResult("current_demand", bool(active and (not active["end"] or active["end"] >= str(day))),
+                              active["start"] if active else "missing"))
+    for row in demand:
+        if row == active or row["start"] > str(day):
+            stamp = ":".join([row["start"], row["end"] or "", row["sha256"]])
+            checks.append(CheckResult("deployed_demand", stamp in versions, row["start"]))
+    return checks
+
+
 def main() -> int:
     results: list[CheckResult] = []
 
-    worker = fetch_json(WORKER_URL)
+    try:
+        worker = fetch_json(WORKER_URL)
+    except (ValueError, OSError, RuntimeError):
+        worker = {"status": "UNAVAILABLE"}
     config = fetch_json(GITHUB_CONFIG_URL)
+    demand = json.loads(fetch_text(GITHUB_CONFIG_URL.replace("rate_config", "demand_schedule")))
     site_html = fetch_text(SITE_URL)
     try:
         exchange = fetch_json(EXCHANGE_URL)
@@ -98,9 +146,13 @@ def main() -> int:
     worker_fedex = worker.get("fedex_fuel_rate_percent")
     worker_tool = worker.get("tool_fuel_rate_percent")
 
-    config_week = config.get("fuel_effective_label")
-    config_fedex = config.get("fedex_fuel_rate")
-    config_tool = config.get("default_fuel_rate")
+    day = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    today = day.isoformat()
+    results.extend(verify_schedules(config, demand, site_html, day))
+    current = CALENDAR["published_week"](config, day) or {}
+    config_week = current.get("label")
+    config_fedex = current.get("fedex_fuel_rate")
+    config_tool = current.get("default_fuel_rate")
 
     results.append(
         CheckResult(
@@ -109,7 +161,6 @@ def main() -> int:
             f"status={worker.get('status')}, cache={worker.get('cache_status')}",
         )
     )
-    today = datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
     results.append(CheckResult(
         "fuel_week_current",
         str(worker_period.get("start_date") or "") <= today <= str(worker_period.get("end_date") or ""),
@@ -128,19 +179,12 @@ def main() -> int:
         )
     )
 
-    site_has_week = bool(worker_week and worker_week in site_html)
-    site_has_fedex = bool(worker_fedex is not None and percent(worker_fedex) in site_html)
-    site_has_tool = bool(worker_tool is not None and percent(worker_tool) in site_html)
-    results.append(
-        CheckResult(
-            "github_config_vs_site",
-            site_has_week and site_has_fedex and site_has_tool,
-            (
-                f"site_has_week={site_has_week}, "
-                f"site_has_fedex={site_has_fedex}, site_has_tool={site_has_tool}"
-            ),
-        )
-    )
+    results.append(CheckResult("worker_table_version",
+                               worker.get("sources", {}).get("fedex_fuel_table") == config["fuel_table_url"],
+                               "Worker and configured APAC table URL must agree"))
+    notice = fuel_table_notice(config)
+    if notice == "REVIEW_NEW_TABLE":
+        results.append(CheckResult("official_table_notice", False, notice))
 
     results.append(
         CheckResult(
@@ -162,10 +206,11 @@ def main() -> int:
 
     output = {
         "status": "OK" if all(item.ok for item in results) else "NEED_REVIEW",
+        "official_table_notice": notice,
         "worker_checked_at_utc": worker.get("checked_at_utc"),
-        "fuel_week": worker_week,
-        "fedex_fuel_rate": percent(worker_fedex),
-        "tool_fuel_rate": percent(worker_tool),
+        "fuel_week": config_week,
+        "fedex_fuel_rate": config_percent(config_fedex),
+        "tool_fuel_rate": config_percent(config_tool),
         "ecb_reference_status": reference_status,
         "ecb_reference_date": exchange.get("source_date"),
         "checks": [item.__dict__ for item in results],

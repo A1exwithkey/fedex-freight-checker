@@ -1,6 +1,7 @@
 import fedexData from "../data/fedex_ip_ie_data.json";
 import assert from "node:assert/strict";
 import rateConfig from "../data/rate_config.json";
+import demandSchedule from "../data/demand_schedule.json";
 import { DEFAULT_EXCHANGE_RATE, DEFAULT_MARKUP, calculateQuote, lookupCountry } from "../lib/calculator";
 import { activeFuelConfig, todayIso } from "../lib/fuel-config";
 import { seasonalEffectiveDate } from "../lib/seasonal-surcharge";
@@ -37,6 +38,41 @@ console.log("Staged fuel switches at Monday midnight in Beijing without a new de
 
 const fixtureFuelRate = 0.52;
 
+for (const countryInput of ["Mexico", "Brazil"]) {
+  for (const serviceType of ["IP", "IE"] as const) {
+    const surcharge = (asOfDate: string) => calculateQuote(data, {
+      asOfDate, serviceType, countryInput, weightKg: 10, fuelRate: fixtureFuelRate,
+      markup: DEFAULT_MARKUP, exchangeRate: DEFAULT_EXCHANGE_RATE
+    }).demandSurchargeCny;
+    assert.equal(surcharge("2026-11-22"), serviceType === "IP" ? 139 : 84);
+    assert.equal(surcharge("2026-11-23"), serviceType === "IP" ? 174 : 118);
+    assert.equal(surcharge("2026-12-14"), serviceType === "IP" ? 174 : 118);
+  }
+}
+
+for (const row of demandSchedule) {
+  assert.equal(seasonalEffectiveDate(row.start), row.start);
+  assert.equal(Object.keys(row.rates).length, 14);
+  assert.ok(row.minimum > 0);
+  for (const serviceType of ["IP", "IE"] as const) {
+    const covered = new Set<string>();
+    for (const alias of data.country_alias.filter(a => a.demand_review_status === "OK" && a.match_note === "Dropdown display label")) {
+      const quote = calculateQuote(data, { asOfDate: row.start, serviceType, countryInput: alias.alias,
+        weightKg: 10, fuelRate: fixtureFuelRate, markup: DEFAULT_MARKUP, exchangeRate: 6.5 });
+      if (quote.matchedCountry === "Need Review") continue;
+      const code = alias.demand_region_code as keyof typeof row.rates;
+      const rate = row.rates[code][serviceType === "IP" ? "ip" : "ie"];
+      assert.equal(quote.demandRate, rate, alias.alias);
+      assert.equal(quote.demandMinimum, row.minimum);
+      if (quote.status === "OK") {
+        assert.equal(quote.demandSurchargeCny, rate ? Math.max(10 * rate, row.minimum) : 0);
+        covered.add(code);
+      }
+    }
+    assert.equal(covered.size, 14);
+  }
+}
+
 const cases: Array<{
   asOfDate?: string;
   serviceType: ServiceType;
@@ -47,6 +83,8 @@ const cases: Array<{
   expectedDemandCny: number;
   expectedFinalUsd?: number;
 }> = [
+  { asOfDate: "2026-10-18", serviceType: "IP", countryInput: "India", weightKg: 10, expectedZone: "O", expectedDemandCny: 8 },
+  { asOfDate: "2026-10-19", serviceType: "IP", countryInput: "India", weightKg: 10, expectedZone: "O", expectedDemandCny: 11 },
   { serviceType: "IP", countryInput: "USA", weightKg: 10, expectedZone: "2", expectedBaseCny: 812.56, expectedDemandCny: 139, expectedFinalUsd: 244.77 },
   { serviceType: "IE", countryInput: "USA", weightKg: 10, expectedZone: "2", expectedBaseCny: 805.59, expectedDemandCny: 84, expectedFinalUsd: 228.83 },
   { serviceType: "IE", countryInput: "United Kingdom", weightKg: 10, expectedZone: "K", expectedBaseCny: 502.03, expectedDemandCny: 125 },

@@ -1,0 +1,457 @@
+[
+  {
+    "start": "2026-09-21",
+    "end": "2026-10-18",
+    "minimum": 1.8,
+    "rates": {
+      "AUNZ": {
+        "ip": 3.5,
+        "ie": 3.5
+      },
+      "GUAM_JAPAN": {
+        "ip": 2.1,
+        "ie": 2.1
+      },
+      "MALAYSIA": {
+        "ip": 1.3,
+        "ie": 1.3
+      },
+      "VIETNAM": {
+        "ip": 0.0,
+        "ie": 0.0
+      },
+      "ASIA": {
+        "ip": 1.3,
+        "ie": 1.3
+      },
+      "US_PR": {
+        "ip": 13.9,
+        "ie": 8.4
+      },
+      "CANADA": {
+        "ip": 13.9,
+        "ie": 8.4
+      },
+      "MEXICO": {
+        "ip": 13.9,
+        "ie": 8.4
+      },
+      "LAC": {
+        "ip": 13.9,
+        "ie": 8.4
+      },
+      "ISRAEL": {
+        "ip": 12.5,
+        "ie": 12.5
+      },
+      "EUROPE": {
+        "ip": 12.5,
+        "ie": 12.5
+      },
+      "INDIA": {
+        "ip": 0.8,
+        "ie": 0.8
+      },
+      "MEISA_1": {
+        "ip": 11.2,
+        "ie": 11.2
+      },
+      "MEISA_2": {
+        "ip": 17.4,
+        "ie": 17.4
+      }
+    },
+    "url": "https://www.fedex.com/content/dam/fedex/international/rates/fedex-ds-2026-sep21-oct18-638-en-cn.pdf",
+    "sha256": "49b39531f0c8fd807c8494cfbc746c6bc7f749267cc5e7e26b2d945b428edd98"
+  },
+  {
+    "start": "2026-10-19",
+    "end": "2026-11-01",
+    "minimum": 1.8,
+    "rates": {
+      "AUNZ": {
+        "ip": 3.5,
+        "ie": 3.5
+      },
+      "GUAM_JAPAN": {
+        "ip": 2.1,
+        "ie": 2.1
+      },
+      "MALAYSIA": {
+        "ip": 1.3,
+        "ie": 1.3
+      },
+      "VIETNAM": {
+        "ip": 0.0,
+        "ie": 0.0
+      },
+      "ASIA": {
+        "ip": 1.3,
+        "ie": 1.3
+      },
+      "US_PR": {
+        "ip": 13.9,
+        "ie": 8.4
+      },
+      "CANADA": {
+        "ip": 13.9,
+        "ie": 8.4
+      },
+      "MEXICO": {
+        "ip": 13.9,
+        "ie": 8.4
+      },
+      "LAC": {
+        "ip": 13.9,
+        "ie": 8.4
+      },
+      "ISRAEL": {
+        "ip": 12.5,
+        "ie": 12.5
+      },
+      "EUROPE": {
+        "ip": 12.5,
+        "ie": 12.5
+      },
+      "INDIA": {
+        "ip": 1.1,
+        "ie": 1.1
+      },
+      "MEISA_1": {
+        "ip": 11.2,
+        "ie": 11.2
+      },
+      "MEISA_2": {
+        "ip": 17.4,
+        "ie": 17.4
+      }
+    },
+    "url": "https://www.fedex.com/content/dam/fedex/international/rates/fedex-ds-2026-oct19-nov1-638-en-cn.pdf",
+    "sha256": "9aece48bdbec0b7fd3401077314208ab133b5290b7376aa0b800ae406ba8a5a7"
+  },
+  {
+    "start": "2026-11-02",
+    "end": "2026-11-15",
+    "minimum": 1.8,
+    "rates": {
+      "AUNZ": {
+        "ip": 3.5,
+        "ie": 3.5
+      },
+      "GUAM_JAPAN": {
+        "ip": 2.1,
+        "ie": 2.1
+      },
+      "MALAYSIA": {
+        "ip": 1.3,
+        "ie": 1.3
+      },
+      "VIETNAM": {
+        "ip": 0.0,
+        "ie": 0.0
+      },
+      "ASIA": {
+        "ip": 1.3,
+        "ie": 1.3
+      },
+      "US_PR": {
+        "ip": 13.9,
+        "ie": 8.4
+      },
+      "CANADA": {
+        "ip": 13.9,
+        "ie": 8.4
+      },
+      "MEXICO": {
+        "ip": 13.9,
+        "ie": 8.4
+      },
+      "LAC": {
+        "ip": 13.9,
+        "ie": 8.4
+      },
+      "ISRAEL": {
+        "ip": 12.5,
+        "ie": 12.5
+      },
+      "EUROPE": {
+        "ip": 12.5,
+        "ie": 12.5
+      },
+      "INDIA": {
+        "ip": 1.1,
+        "ie": 1.1
+      },
+      "MEISA_1": {
+        "ip": 11.2,
+        "ie": 11.2
+      },
+      "MEISA_2": {
+        "ip": 17.4,
+        "ie": 17.4
+      }
+    },
+    "url": "https://www.fedex.com/content/dam/fedex/international/rates/fedex-ds-2026-nov2-nov15-638-en-cn.pdf",
+    "sha256": "b28d0f403ab25423e397c44850af66acedd5b19ea2a464244ca26e186603a794"
+  },
+  {
+    "start": "2026-11-16",
+    "end": "2026-11-22",
+    "minimum": 1.8,
+    "rates": {
+      "AUNZ": {
+        "ip": 3.5,
+        "ie": 3.5
+      },
+      "GUAM_JAPAN": {
+        "ip": 2.1,
+        "ie": 2.1
+      },
+      "MALAYSIA": {
+        "ip": 1.3,
+        "ie": 1.3
+      },
+      "VIETNAM": {
+        "ip": 0.0,
+        "ie": 0.0
+      },
+      "ASIA": {
+        "ip": 1.3,
+        "ie": 1.3
+      },
+      "US_PR": {
+        "ip": 13.9,
+        "ie": 8.4
+      },
+      "CANADA": {
+        "ip": 13.9,
+        "ie": 8.4
+      },
+      "MEXICO": {
+        "ip": 13.9,
+        "ie": 8.4
+      },
+      "LAC": {
+        "ip": 13.9,
+        "ie": 8.4
+      },
+      "ISRAEL": {
+        "ip": 12.5,
+        "ie": 12.5
+      },
+      "EUROPE": {
+        "ip": 12.5,
+        "ie": 12.5
+      },
+      "INDIA": {
+        "ip": 1.1,
+        "ie": 1.1
+      },
+      "MEISA_1": {
+        "ip": 11.2,
+        "ie": 11.2
+      },
+      "MEISA_2": {
+        "ip": 17.4,
+        "ie": 17.4
+      }
+    },
+    "url": "https://www.fedex.com/content/dam/fedex/international/rates/fedex-ds-2026-nov16-nov22-638-en-cn.pdf",
+    "sha256": "f764c69cb4ad26e260fd74851278e90e3503d219d77fd7af182afcd4298765d3"
+  },
+  {
+    "start": "2026-11-23",
+    "end": "2026-11-30",
+    "minimum": 1.8,
+    "rates": {
+      "AUNZ": {
+        "ip": 3.5,
+        "ie": 3.5
+      },
+      "GUAM_JAPAN": {
+        "ip": 2.1,
+        "ie": 2.1
+      },
+      "MALAYSIA": {
+        "ip": 1.3,
+        "ie": 1.3
+      },
+      "VIETNAM": {
+        "ip": 0.0,
+        "ie": 0.0
+      },
+      "ASIA": {
+        "ip": 1.3,
+        "ie": 1.3
+      },
+      "US_PR": {
+        "ip": 13.9,
+        "ie": 8.4
+      },
+      "CANADA": {
+        "ip": 13.9,
+        "ie": 8.4
+      },
+      "MEXICO": {
+        "ip": 17.4,
+        "ie": 11.8
+      },
+      "LAC": {
+        "ip": 17.4,
+        "ie": 11.8
+      },
+      "ISRAEL": {
+        "ip": 12.5,
+        "ie": 12.5
+      },
+      "EUROPE": {
+        "ip": 12.5,
+        "ie": 12.5
+      },
+      "INDIA": {
+        "ip": 1.1,
+        "ie": 1.1
+      },
+      "MEISA_1": {
+        "ip": 11.2,
+        "ie": 11.2
+      },
+      "MEISA_2": {
+        "ip": 17.4,
+        "ie": 17.4
+      }
+    },
+    "url": "https://www.fedex.com/content/dam/fedex/international/rates/fedex-ds-2026-nov23-nov30-638-en-cn.pdf",
+    "sha256": "b3c7b1eb3949f90806eef9a7241cb0a2d22c86b3d45217e81f96baacaee2eecd"
+  },
+  {
+    "start": "2026-12-01",
+    "end": "2026-12-13",
+    "minimum": 1.8,
+    "rates": {
+      "AUNZ": {
+        "ip": 3.5,
+        "ie": 3.5
+      },
+      "GUAM_JAPAN": {
+        "ip": 2.1,
+        "ie": 2.1
+      },
+      "MALAYSIA": {
+        "ip": 1.3,
+        "ie": 1.3
+      },
+      "VIETNAM": {
+        "ip": 0.0,
+        "ie": 0.0
+      },
+      "ASIA": {
+        "ip": 1.3,
+        "ie": 1.3
+      },
+      "US_PR": {
+        "ip": 13.9,
+        "ie": 8.4
+      },
+      "CANADA": {
+        "ip": 13.9,
+        "ie": 8.4
+      },
+      "MEXICO": {
+        "ip": 17.4,
+        "ie": 11.8
+      },
+      "LAC": {
+        "ip": 17.4,
+        "ie": 11.8
+      },
+      "ISRAEL": {
+        "ip": 12.5,
+        "ie": 12.5
+      },
+      "EUROPE": {
+        "ip": 12.5,
+        "ie": 12.5
+      },
+      "INDIA": {
+        "ip": 1.1,
+        "ie": 1.1
+      },
+      "MEISA_1": {
+        "ip": 11.2,
+        "ie": 11.2
+      },
+      "MEISA_2": {
+        "ip": 17.4,
+        "ie": 17.4
+      }
+    },
+    "url": "https://www.fedex.com/content/dam/fedex/international/rates/fedex-ds-2026-dec1-dec13-638-en-cn.pdf",
+    "sha256": "40d8788d0622c009c4cc2843f0b9712b7bd91814eed2e9382103175458e3def2"
+  },
+  {
+    "start": "2026-12-14",
+    "end": null,
+    "minimum": 1.8,
+    "rates": {
+      "AUNZ": {
+        "ip": 3.5,
+        "ie": 3.5
+      },
+      "GUAM_JAPAN": {
+        "ip": 2.1,
+        "ie": 2.1
+      },
+      "MALAYSIA": {
+        "ip": 1.3,
+        "ie": 1.3
+      },
+      "VIETNAM": {
+        "ip": 0.0,
+        "ie": 0.0
+      },
+      "ASIA": {
+        "ip": 1.3,
+        "ie": 1.3
+      },
+      "US_PR": {
+        "ip": 13.9,
+        "ie": 8.4
+      },
+      "CANADA": {
+        "ip": 13.9,
+        "ie": 8.4
+      },
+      "MEXICO": {
+        "ip": 17.4,
+        "ie": 11.8
+      },
+      "LAC": {
+        "ip": 17.4,
+        "ie": 11.8
+      },
+      "ISRAEL": {
+        "ip": 12.5,
+        "ie": 12.5
+      },
+      "EUROPE": {
+        "ip": 12.5,
+        "ie": 12.5
+      },
+      "INDIA": {
+        "ip": 1.1,
+        "ie": 1.1
+      },
+      "MEISA_1": {
+        "ip": 11.2,
+        "ie": 11.2
+      },
+      "MEISA_2": {
+        "ip": 17.4,
+        "ie": 17.4
+      }
+    },
+    "url": "https://www.fedex.com/content/dam/fedex/international/rates/fedex-ds-2026-dec14-638-en-cn.pdf",
+    "sha256": "668c510cbce1522e89af1eae90bc70216c2799f6e95d3c76df7e644a55220beb"
+  }
+]

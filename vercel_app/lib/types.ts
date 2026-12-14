@@ -60,7 +60,6 @@ export type ValidationCheckRow = {
 export type RateConfig = {
   web_version: string;
   ip_rate_effective_date: string;
-  seasonal_surcharge_effective_date: string;
   fuel_effective_label: string;
   fedex_fuel_rate: number;
   fuel_buffer_rate: number;

@@ -10,8 +10,9 @@ export function todayIso(now = new Date()): string {
 }
 
 export function activeFuelConfig(rateConfig: RateConfig, today: string) {
+  const rootStart = rateConfig.fuel_effective_label.slice(0, 10);
   const scheduled = rateConfig.fuel_schedule
-    ?.filter((item) => item.start_date <= today)
+    ?.filter((item) => item.start_date <= today && (rootStart > today || item.start_date >= rootStart))
     .sort((a, b) => a.start_date.localeCompare(b.start_date))
     .at(-1);
 

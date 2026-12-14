@@ -296,6 +296,10 @@ function buildRateConfigFromPayload(currentConfig, payload) {
 }
 
 function fuelConfigChanged(currentConfig, nextConfig) {
+  // An already staged week is authoritative even if legacy root fields lag.
+  const published = currentConfig.fuel_schedule?.find(item => item.label === nextConfig.fuel_effective_label);
+  const next = nextConfig.fuel_schedule.find(item => item.label === nextConfig.fuel_effective_label);
+  if (published && next && Object.keys(next).every(key => next[key] === published[key])) return false;
   const currentSchedule = JSON.stringify(currentConfig.fuel_schedule || []);
   const nextSchedule = JSON.stringify(nextConfig.fuel_schedule || []);
   return (
