@@ -16,6 +16,7 @@ from pypdf import PdfReader
 
 
 INDEX = "https://www.fedex.com/en-cn/shipping/surcharges/demand-surcharge.html"
+CN_INDEX = "https://www.fedex.com/zh-cn/shipping/surcharges/demand-surcharge.html"
 PDF = re.compile(r"https://www\.fedex\.com/content/dam/fedex/international/rates/fedex-ds-[a-z0-9-]+-638-en-cn\.pdf")
 OUTPUT = Path(__file__).resolve().parents[1] / "vercel_app/data/demand_schedule.json"
 # Normalized IP/IE definitions and region membership, identical across seven audited editions.
@@ -34,26 +35,36 @@ NUMBER = r"\d{1,2}(?:\.\d{1,2})?"
 
 
 class Announcements(HTMLParser):
-    def __init__(self):
+    def __init__(self, index=INDEX):
         super().__init__()
+        self.index = index
         self.links = []
 
     def handle_starttag(self, tag, attrs):
         if tag != "a":
             return
-        url = urljoin(INDEX, dict(attrs).get("href") or "")
+        url = urljoin(self.index, dict(attrs).get("href") or "")
+        if self.index == CN_INDEX and url.endswith("-638-zh-cn.pdf"):
+            # Locate the equivalent English publication; verify its contents independently.
+            url = url.removesuffix("-zh-cn.pdf") + "-en-cn.pdf"
         if PDF.fullmatch(url) and url not in self.links:
             self.links.append(url)
 
 
 def download(url):
-    if url != INDEX and not PDF.fullmatch(url):
+    if url not in (INDEX, CN_INDEX) and not PDF.fullmatch(url):
         raise ValueError("Unrecognized FedEx link")
     # No redirects, no user-provided hosts and no secrets sent to FedEx.
-    return subprocess.check_output([
+    result = subprocess.check_output([
         "curl", "-fsS", "--max-filesize", "5000000", "--max-time", "40",
-        "--retry", "2", "--retry-max-time", "75", url,
+        "--retry", "2", "--retry-max-time", "75", "-w", r"\n%{http_code}", url,
     ])
+    body, status = result.rsplit(b"\n", 1)
+    if status != b"200":
+        raise ValueError(f"Unexpected HTTP {status.decode()} from FedEx")
+    if b"permission to view" in body[:8192].lower() or b"access denied" in body[:8192].lower():
+        raise ValueError("FedEx returned an access denial page (HTTP 200)")
+    return body
 
 
 def parse_table(first_page, notes):
@@ -133,14 +144,26 @@ def merge(existing, incoming, today):
     return rows
 
 
+def discover_links():
+    for index in (INDEX, CN_INDEX):
+        page = Announcements(index)
+        try:
+            body = download(index)
+        except (subprocess.CalledProcessError, ValueError) as exc:
+            print(f"{index}: {exc}", flush=True)
+            continue
+        page.feed(body.decode("utf-8"))
+        print(f"{index}: HTTP 200, {len(body)} bytes, {len(page.links)} announcements", flush=True)
+        if page.links:
+            return page.links
+    raise ValueError("No FedEx mainland announcement found in either official index")
+
+
 def discover(existing, today):
-    page = Announcements()
-    page.feed(download(INDEX).decode("utf-8"))
-    if not page.links or not existing:
-        raise ValueError("No FedEx mainland announcement found (blocked or changed page)")
+    links = discover_links()
     known = {row["url"]: row for row in existing}
     incoming = []
-    for url in page.links:
+    for url in links:
         # Current/future links precede the dated archive on the official page.
         if url in known and (known[url]["end"] or "9999") < str(today):
             break

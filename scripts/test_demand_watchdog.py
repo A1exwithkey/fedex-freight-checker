@@ -56,5 +56,8 @@ class DemandTest(unittest.TestCase):
         with patch.object(demand, "download", return_value=b"permission denied"):
             with self.assertRaises(ValueError):
                 demand.discover([CURRENT], TODAY)
+        chinese = index.replace("-en-cn.pdf", "-zh-cn.pdf").encode()
+        with patch.object(demand, "download", side_effect=[ValueError("unavailable"), chinese]):
+            self.assertEqual(demand.discover_links(), [CURRENT["url"]])
         with self.assertRaises(ValueError):
             demand.extract(CURRENT["url"], b"permission denied")

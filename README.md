@@ -171,7 +171,7 @@ Final USD = (Base Freight CNY + Seasonal Surcharge CNY) × (1 + Fuel Rate) × (1
 
 ## 旺季附加费自动更新
 
-- GitHub Actions 的 `rate-audit.yml` 计划每天北京时间 07:37、16:37 读取 [FedEx 中国公告](https://www.fedex.com/en-cn/shipping/surcharges/demand-surcharge.html)。仅解析官方中国大陆英文版人民币出口列，不使用 ImportOne、G3P、美元版或搜索摘要。
+- GitHub Actions 的 `rate-audit.yml` 计划每天北京时间 07:37、16:37 读取 [FedEx 中国公告](https://www.fedex.com/en-cn/shipping/surcharges/demand-surcharge.html)，英文索引不可用时尝试从中文版定位同版英文原件。仅解析官方中国大陆英文版人民币出口列，不使用 ImportOne、G3P、美元版或搜索摘要。
 - `scripts/demand_watchdog.py` 从 PDF 第一页读金额和生效区间，从说明页核验最低收费、产品定义与区域范围；按生效日保存文件链接和 SHA-256。公告中没有截止日时由下一版接替。明确过期但无接续版本时暂停报价。访问被拒、模板变化、异常涨跌、同日价格冲突或日期断档时任务失败，不覆盖旧表。未给截止日的旧表在公告不可用时可能滞后，需查看 Actions 失败记录。
 - 定时或手动 `publish` 仅在变更且回归通过时发布版本表，不写协议数据。手动 `verify` 只在临时运行环境验证；`health` 只检查线上。已有旧标签页不下载新部署，跨周自动生效的前提是页面已加载包含下期数据的版本。
 - 离线测试：Python 3.12 安装 `pypdf==6.21.4`，执行 `python -B -m unittest discover -s scripts`、`npm --prefix vercel_app run smoke`。联网试读：`python scripts/demand_watchdog.py`。补录时用可重复的 `--pdf-url` 指定官方英文 PDF，只有显式加 `--write` 才改本地表。旧脚本 04 供历史 Excel 流程使用，不生成线上版本表。
