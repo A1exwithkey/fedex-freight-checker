@@ -18,6 +18,7 @@ from pypdf import PdfReader
 INDEX = "https://www.fedex.com/en-cn/shipping/surcharges/demand-surcharge.html"
 CN_INDEX = "https://www.fedex.com/zh-cn/shipping/surcharges/demand-surcharge.html"
 PDF = re.compile(r"https://www\.fedex\.com/content/dam/fedex/international/rates/fedex-ds-[a-z0-9-]+-638-en-cn\.pdf")
+CN_PDF = re.compile(r"https://www\.fedex\.com/content/dam/fedex/international/rates/fedex-ds-[a-z0-9-]+-638-zh-cn\.pdf")
 OUTPUT = Path(__file__).resolve().parents[1] / "vercel_app/data/demand_schedule.json"
 # Normalized IP/IE definitions and region membership, identical across seven audited editions.
 RULES_SHA = "240ca9dfdb6d6e1eef0fa3422ffd839dc8ec7ea459cd00925bf8b5020de28789"
@@ -52,7 +53,7 @@ class Announcements(HTMLParser):
 
 
 def download(url):
-    if url not in (INDEX, CN_INDEX) and not PDF.fullmatch(url):
+    if url not in (INDEX, CN_INDEX) and not (PDF.fullmatch(url) or CN_PDF.fullmatch(url)):
         raise ValueError("Unrecognized FedEx link")
     # No redirects, no user-provided hosts and no secrets sent to FedEx.
     result = subprocess.check_output([
