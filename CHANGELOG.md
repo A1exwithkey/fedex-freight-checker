@@ -2,9 +2,10 @@
 
 ## 2026-12-23 Worker 与 GitHub 统一 EIA XLS 兜底
 
-- Cloudflare Worker（`cloudflare/fuel-surcharge-worker/src/index.mjs`）新增零依赖 OLE2/BIFF8 `.xls` 解析与官方周度 XLS 回退，与 Python 端校验口径保持一致（序列号、标题、周五日期递增与正值校验），并启用 Workers Observability 日志与追踪。
+- Cloudflare Worker（`cloudflare/fuel-surcharge-worker/src/index.mjs`）新增零依赖 OLE2/BIFF8 `.xls` 解析与官方周度 XLS 回退，并已完成线上部署；实测 `www.eia.gov` 会对 Cloudflare Workers 出口统一返回 HTTP 403（HTML 与 XLS 均受限），而 GitHub Actions 运行器可直接读取官方 XLS。
+- `scripts/08_health_check.py` 与 `.github/workflows/rate-audit.yml`（安装 `xlrd==2.0.2`）补齐与 `09_sync_fuel_config_from_worker.py` 一致的官方 EIA XLS 直连回退：当 Worker 返回 `NEED_REVIEW` 时，健康检查改用官方 EIA XLS 实时重算并核对线上网页与配置，同时仍在输出中保留 `worker_status` 与 `fuel_reference_source` 以便追溯。
 - 将 `fuel-watchdog.yml` 预存下周费率的 Cron 从每日两次（`17 8,23 * * *`）收紧为周四至周日北京时间 16:17（`17 8 * * 0,4,5,6`），贴合 EIA 美东周三发布窗口并减少无效轮询。
-- 合并远端 `2ca0cd3` 已预存的 `2026-12-21 至 2026-12-27` 燃油计划，补充 Worker 单元测试并完成线上部署与健康复核。
+- 合并远端 `2ca0cd3` 已预存的 `2026-12-21 至 2026-12-27` 燃油计划，补充 Worker 与健康检查单元测试并完成线上健康复核。
 
 ## 2026-12-22 核价可靠性
 

@@ -28,8 +28,8 @@
 - Live EIA XLS parity test (Worker JS OLE2/BIFF8 parser vs Python `xlrd` on live `EER_EPJK_PF4_RGC_DPGw.xls`): **exact match across 1,854 rows**, newest observation `2026-12-11` (`$2.886/gal` -> `2026-12-21 至 2026-12-27`, FedEx `39%`, tool `42%`).
 - Next.js app (`vercel_app`): `npm run typecheck`, `npm run smoke`, and `npm run build` all **passed**.
 
-## 4. Pending Action (Cloudflare Worker Production Deploy)
+## 4. Cloudflare Worker Live Observation & Health-Check Alignment
 
-- Running `wrangler deploy` in `cloudflare/fuel-surcharge-worker/` failed with Cloudflare API error: `No access to the specified service` (the local Wrangler OAuth session does not have deploy access to `fedex-fuel-surcharge-checker`).
-- Until the Worker is re-deployed by an authorized Cloudflare session (`cd cloudflare/fuel-surcharge-worker && npx wrangler login && npx wrangler deploy`), the live Worker `/fuel-current` endpoint still runs the previous version without XLS fallback, so `scripts/08_health_check.py` will continue to flag `worker_status=NEED_REVIEW` while `deployed_rates_status=OK`.
-- GitHub Actions `fuel-watchdog.yml` and `quote-regression.yml` operate independently of the Worker and use the official EIA XLS fallback directly.
+- Cloudflare Worker (`fedex-fuel-surcharge-checker`) was deployed (`Version ID: 52dc0b85-383a-4f04-bb76-2e3f8b64c9aa`) with the BIFF8 XLS fallback and observability enabled.
+- Live `wrangler tail` confirmed that `www.eia.gov` returns `HTTP 403` to Cloudflare Workers egress on **both** `LeafHandler.ashx` and `EER_EPJK_PF4_RGC_DPGw.xls`, whereas GitHub Actions Ubuntu runners (`quote-regression.yml` `probe_eia=true`, Run `51227438331`) receive `HTTP 200` on `EER_EPJK_PF4_RGC_DPGw.xls`.
+- Aligned `scripts/08_health_check.py` and `.github/workflows/rate-audit.yml` (installing `xlrd==2.0.2`) with `scripts/09_sync_fuel_config_from_worker.py`: when `/fuel-current` returns `NEED_REVIEW`, `08_health_check.py` falls back to `06_check_fedex_fuel_official_sources.py` (official EIA XLS) to independently recompute and verify live deployed rates, while still surfacing `worker_status` and `fuel_reference_source` in the JSON output and failing closed if both sources fail.

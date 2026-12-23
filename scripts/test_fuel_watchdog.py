@@ -211,6 +211,27 @@ class FuelWatchdogTest(unittest.TestCase):
             with self.subTest(rows=rows), self.assertRaises(ValueError):
                 validate({"fuel_schedule": rows})
 
+    def test_health_check_falls_back_to_direct_eia_when_worker_blocked(self):
+        health = runpy.run_path(str(Path(__file__).with_name("08_health_check.py")))
+        load_ref = health["load_official_fuel_reference"]
+        fake_direct = {"status": "OK", "fedex_apply_week": self.current["fedex_apply_week"]}
+        with patch.dict(load_ref.__globals__, {
+            "fetch_json": Mock(return_value={"status": "NEED_REVIEW", "note": "EIA 403"}),
+            "runpy": Mock(run_path=Mock(return_value={"build_payload": Mock(return_value=fake_direct)})),
+        }):
+            ref, src, worker = load_ref(self.config, self.today)
+        self.assertEqual(src, "direct_eia_fallback")
+        self.assertEqual(ref["status"], "OK")
+        self.assertEqual(worker["status"], "NEED_REVIEW")
+
+        with patch.dict(load_ref.__globals__, {
+            "fetch_json": Mock(return_value={"status": "NEED_REVIEW"}),
+            "runpy": Mock(run_path=Mock(return_value={"build_payload": Mock(side_effect=RuntimeError("both blocked"))})),
+        }):
+            ref, src, _ = load_ref(self.config, self.today)
+        self.assertEqual(src, "unavailable")
+        self.assertEqual(ref["status"], "UNAVAILABLE")
+
 
 if __name__ == "__main__":
     unittest.main()

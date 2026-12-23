@@ -138,13 +138,28 @@ def schedule_health(checks):
     )
 
 
-def main() -> int:
-    results: list[CheckResult] = []
-
+def load_official_fuel_reference(config, day):
     try:
         worker = fetch_json(WORKER_URL)
     except (ValueError, OSError, RuntimeError):
         worker = {"status": "UNAVAILABLE"}
+    if worker.get("status") == "OK":
+        return worker, "worker", worker
+    try:
+        source = runpy.run_path(str(Path(__file__).with_name("06_check_fedex_fuel_official_sources.py")))
+        direct = source["build_payload"](
+            float(config["fuel_buffer_rate"]),
+            as_of=day,
+            fetch_html=CALENDAR["fetch_text"],
+        )
+        return direct, "direct_eia_fallback", worker
+    except (ValueError, OSError, RuntimeError, ImportError) as error:
+        return {"status": "UNAVAILABLE", "note": str(error)}, "unavailable", worker
+
+
+def main() -> int:
+    results: list[CheckResult] = []
+
     config = fetch_json(GITHUB_CONFIG_URL)
     demand = json.loads(fetch_text(GITHUB_CONFIG_URL.replace("rate_config", "demand_schedule")))
     site_html = fetch_text(SITE_URL)
@@ -157,6 +172,7 @@ def main() -> int:
 
     day = datetime.now(ZoneInfo("Asia/Shanghai")).date()
     today = day.isoformat()
+    fuel_ref, fuel_ref_source, worker = load_official_fuel_reference(config, day)
     deployed_checks = verify_schedules(config, demand, site_html, day)
     results.extend(deployed_checks)
     deployed_status, upcoming_status = schedule_health(deployed_checks)
@@ -165,38 +181,38 @@ def main() -> int:
     config_fedex = current.get("fedex_fuel_rate")
     config_tool = current.get("default_fuel_rate")
 
-    worker_ok = worker.get("status") == "OK"
+    ref_ok = fuel_ref.get("status") == "OK"
     results.append(
         CheckResult(
-            "worker_status",
-            worker_ok,
-            f"status={worker.get('status')}, cache={worker.get('cache_status')}",
+            "official_fuel_source",
+            ref_ok,
+            f"source={fuel_ref_source}, status={fuel_ref.get('status')}, worker_status={worker.get('status')}",
         )
     )
     # A failed source has no observation to compare against deployed rates.
-    if worker_ok:
-        worker_period = worker.get("fedex_apply_week") or {}
-        worker_week = worker_period.get("label")
-        worker_fedex = worker.get("fedex_fuel_rate_percent")
-        worker_tool = worker.get("tool_fuel_rate_percent")
+    if ref_ok:
+        ref_period = fuel_ref.get("fedex_apply_week") or {}
+        ref_week = ref_period.get("label")
+        ref_fedex = fuel_ref.get("fedex_fuel_rate_percent")
+        ref_tool = fuel_ref.get("tool_fuel_rate_percent")
         results.append(CheckResult(
             "fuel_week_current",
-            str(worker_period.get("start_date") or "") <= today <= str(worker_period.get("end_date") or ""),
-            f"beijing_date={today}, worker_week={worker_week}",
+            str(ref_period.get("start_date") or "") <= today <= str(ref_period.get("end_date") or ""),
+            f"beijing_date={today}, ref_week={ref_week}",
         ))
         results.append(CheckResult(
             "worker_vs_github_config",
-            worker_week == config_week
-            and percent(worker_fedex) == config_percent(config_fedex)
-            and percent(worker_tool) == config_percent(config_tool),
+            ref_week == config_week
+            and percent(ref_fedex) == config_percent(config_fedex)
+            and percent(ref_tool) == config_percent(config_tool),
             (
-                f"worker={worker_week}, {percent(worker_fedex)} + buffer => {percent(worker_tool)}; "
+                f"{fuel_ref_source}={ref_week}, {percent(ref_fedex)} + buffer => {percent(ref_tool)}; "
                 f"github={config_week}, {config_percent(config_fedex)} => {config_percent(config_tool)}"
             ),
         ))
         results.append(CheckResult("worker_table_version",
-                                   worker.get("sources", {}).get("fedex_fuel_table") == config["fuel_table_url"],
-                                   "Worker and configured APAC table URL must agree"))
+                                   fuel_ref.get("sources", {}).get("fedex_fuel_table") == config["fuel_table_url"],
+                                   "Official fuel reference and configured APAC table URL must agree"))
     notice = fuel_table_notice(config)
     if notice == "REVIEW_NEW_TABLE":
         results.append(CheckResult("official_table_notice", False, notice))
@@ -223,6 +239,7 @@ def main() -> int:
         "status": "OK" if all(item.ok for item in results) else "NEED_REVIEW",
         "deployed_rates_status": deployed_status,
         "upcoming_rates_status": upcoming_status,
+        "fuel_reference_source": fuel_ref_source,
         "worker_status": worker.get("status"),
         "worker_note": worker.get("note"),
         "official_table_notice": notice,

@@ -24,7 +24,7 @@
 
 ## 仍需盯住的风险
 
-- **优先：云端是否可访问 XLS。** 本机验证不代表 GitHub 或 Cloudflare 验证。上线前先用只读探针确认云端下载；Worker 与 GitHub Actions 均已接入同一官方 XLS 备用。若官方 HTML 与 XLS 均不可读，需确认 EIA 公开数据服务的可用性或经授权手工核实，不猜费率。
+- **优先：云端是否可访问 XLS。** 2026-12-23 线上实测确认：GitHub Actions 运行器可直接下载并解析官方 `EER_EPJK_PF4_RGC_DPGw.xls`（`HTTP 200`），而 `www.eia.gov` 对 Cloudflare Workers 出口的 HTML 与 XLS 子请求均返回 `HTTP 403`。因此 `09_sync_fuel_config_from_worker.py` 与 `08_health_check.py`（及 `rate-audit.yml`）在 Worker 不可用时均自动回退直连官方 EIA XLS 校验；若两者均不可读则明确报错 `NEED_REVIEW`，不猜费率。
 - **优先：官方对照表更新。** EIA 只给油价，不给 FedEx 的换算表。发现新公告要核对官方表和生效日；公告没有链接或当前不可取，不能据此断言官方费率表没改。
 - **较高：旺季没有明确截止日、Mac 漏开机或 PDF 模板变更。** 中文原件存档不能替代线上验收；核对下载日志和版本清单。未知格式先人工复核，不自动扩展映射。
 - **较高：触发、发布和客户端延迟。** GitHub 定时可能延后；生产部署可能延迟；标签页若打开在新版本部署前，不会自动下载新配置，需要刷新。Git 推送冲突时从最新版本重新验证，不强推。
