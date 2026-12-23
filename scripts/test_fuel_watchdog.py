@@ -1,8 +1,10 @@
 import json
 import runpy
+import sys
 import unittest
 from datetime import date, datetime
 from pathlib import Path
+from urllib.error import HTTPError
 from unittest.mock import Mock, patch
 
 
@@ -98,7 +100,11 @@ class FuelWatchdogTest(unittest.TestCase):
 
     def test_staging_missing_week_or_invalid_rates_does_not_overwrite(self):
         monday = date(2026, 12, 7)
-        self.assertEqual(stage_next_week(self.config, self.current, monday), (self.config, "NEXT_WEEK_PENDING"))
+        pending = {**self.current, "status": "NEXT_WEEK_PENDING"}
+        self.assertEqual(stage_next_week(self.config, pending, monday), (self.config, "NEXT_WEEK_PENDING"))
+        for bad in ({"status": "NEED_REVIEW"}, {"status": "NEXT_WEEK_PENDING"}, self.current):
+            with self.assertRaises(ValueError):
+                stage_next_week(self.config, bad, monday)
         invalid = {**self.current, "tool_fuel_rate_percent": 0}
         with self.assertRaisesRegex(ValueError, "invalid or inconsistent"):
             stage_next_week(self.config, invalid, date(2026, 11, 30))
@@ -114,6 +120,66 @@ class FuelWatchdogTest(unittest.TestCase):
             main(skip_if_current=True)
         self.assertEqual(save.call_args.args[1]["fuel_effective_label"], self.current["fedex_apply_week"]["label"])
 
+    def test_eia_403_uses_official_workbook_but_does_not_stage_stale_week(self):
+        build = source["build_payload"]
+        fetch = Mock(side_effect=HTTPError(source["EIA_URL"], 403, "Forbidden", None, None))
+        prices = [{"week_end_date": "2026-11-20", "usgc_price_usd_per_gallon": 4.028}]
+        workbook = Mock(return_value=b"workbook")
+        parse = Mock(return_value=prices)
+        with patch.dict(source["load_eia_prices"].__globals__,
+                        {"fetch_eia_workbook": workbook, "parse_eia_workbook": parse}):
+            payload = build(0.03, as_of=date(2026, 12, 7), fetch_html=fetch)
+        self.assertEqual(payload["sources"]["eia_weekly_usgc_jet_fuel"], source["EIA_XLS_URL"])
+        self.assertEqual(payload["status"], "NEXT_WEEK_PENDING")
+        self.assertIsNone(payload["fedex_fuel_rate_percent"])
+        self.assertIsNone(payload["tool_fuel_rate_percent"])
+        self.assertEqual(stage_next_week(self.config, payload, date(2026, 12, 7)),
+                         (self.config, "NEXT_WEEK_PENDING"))
+        workbook.assert_called_once_with()
+        parse.assert_called_once_with(b"workbook")
+
+    def test_http_403_does_not_retry_same_url_with_curl(self):
+        fetch = watchdog["fetch_text"]
+        urlopen = Mock(side_effect=HTTPError(source["EIA_URL"], 403, "Forbidden", None, None))
+        curl = Mock()
+        with patch.dict(fetch.__globals__, {"urlopen": urlopen, "fetch_text_with_curl": curl}):
+            with self.assertRaises(HTTPError):
+                fetch(source["EIA_URL"])
+        curl.assert_not_called()
+
+    def test_workbook_must_match_weekly_gulf_coast_series_units_and_dates(self):
+        rows = [["Back to Contents", "Data 1"], ["Sourcekey", source["EIA_SOURCE_KEY"]],
+                ["Date", source["EIA_XLS_TITLE"]], [46346.0, 4.028]]
+        sheet = Mock(ncols=2, nrows=4)
+        sheet.row_values.side_effect = lambda row: rows[row]
+        sheet.row_types.return_value = [3, 2]
+        sheet.cell_value.side_effect = lambda row, col: rows[row][col]
+        book = Mock(datemode=0)
+        book.sheet_by_name.return_value = sheet
+        xlrd = Mock(XL_CELL_DATE=3, XL_CELL_NUMBER=2, XLRDError=ValueError)
+        xlrd.open_workbook.return_value = book
+        xlrd.xldate_as_datetime.return_value = datetime(2026, 11, 20)
+        parse = source["parse_eia_workbook"]
+        with patch.dict(sys.modules, {"xlrd": xlrd}):
+            self.assertEqual(parse(b"fixture"), [{"week_end_date": "2026-11-20", "usgc_price_usd_per_gallon": 4.028}])
+            rows[1][1] = "OTHER_SERIES"
+            with self.assertRaisesRegex(ValueError, "series, frequency or units"):
+                parse(b"fixture")
+            rows[1][1] = source["EIA_SOURCE_KEY"]
+            rows[2][1] = source["EIA_XLS_TITLE"].replace("Weekly", "Monthly")
+            with self.assertRaisesRegex(ValueError, "series, frequency or units"):
+                parse(b"fixture")
+            rows[2][1] = source["EIA_XLS_TITLE"]
+            rows[3][1] = float("nan")
+            with self.assertRaisesRegex(ValueError, "date, order or price"):
+                parse(b"fixture")
+
+    def test_failed_eia_sources_surface_error(self):
+        with patch.dict(source["load_eia_prices"].__globals__,
+                        {"fetch_eia_workbook": Mock(side_effect=OSError("XLS unavailable"))}):
+            with self.assertRaisesRegex(RuntimeError, "EIA HTML failed:.*official weekly XLS failed"):
+                source["build_payload"](0.03, fetch_html=Mock(return_value="<html>Access denied</html>"))
+
     def test_deployed_schedule_not_stale_rendered_text(self):
         health = runpy.run_path(str(Path(__file__).with_name("08_health_check.py")))
         current, _ = sync_config(self.config, self.current, self.today)
@@ -126,6 +192,24 @@ class FuelWatchdogTest(unittest.TestCase):
         future = {**version, "start": "2026-12-07"}
         self.assertFalse(all(r.ok for r in verify(current, [version, future], html, self.today)))
         self.assertFalse(all(r.ok for r in verify(current, [version], html, date(2026, 12, 6))))
+        self.assertEqual(health["schedule_health"](verify(current, [version], html, self.today)), ("OK", "PENDING"))
+        self.assertEqual(health["schedule_health"](verify(current, [version, future], html, self.today)),
+                         ("OK", "NEED_REVIEW"))
+
+    def test_schedule_contract_rejects_corrupt_rows_before_save(self):
+        validate = watchdog["validate_fuel_schedule"]
+        repo = Path(__file__).resolve().parents[1]
+        config = watchdog["load_json"](repo / "vercel_app/data/rate_config.json")
+        validate(config)
+        current = watchdog["build_fuel_item"](self.current)
+        for rows in (
+            [current, current],
+            [{**current, "end_date": "2026-12-07"}],
+            [{**current, "default_fuel_rate": float("nan")}],
+            [{**current, "default_fuel_rate": "0.515"}],
+        ):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                validate({"fuel_schedule": rows})
 
 
 if __name__ == "__main__":

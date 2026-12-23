@@ -6,8 +6,8 @@ on:
     - cron: "23 0,4,8,12 * * 1"
     - cron: "43 2,6,10,14 * * 1"
     - cron: "23 0 * * 2-5"
-    # Daily 07:17 and 16:17 Beijing time: prepare the following week.
-    - cron: "17 8,23 * * *"
+    # Thu–Sun 16:17 Beijing time: prepare the following week after EIA's Wednesday release.
+    - cron: "17 8 * * 0,4,5,6"
   workflow_dispatch:
     inputs:
       mode:
@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
-      PREPARE_NEXT: ${{ github.event.schedule == '17 8,23 * * *' || inputs.mode == 'prepare-next' }}
+      PREPARE_NEXT: ${{ github.event.schedule == '17 8 * * 0,4,5,6' || inputs.mode == 'prepare-next' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -40,6 +40,9 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Install EIA workbook reader
+        run: python3 -m pip install xlrd==2.0.2
 
       - name: Check fuel and sync config
         env:

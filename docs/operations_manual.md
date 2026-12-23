@@ -7,7 +7,7 @@
 当前主线：
 
 - 网页：Vercel / Next.js，目录 `vercel_app/`
-- 运行数据：`vercel_app/data/fedex_ip_ie_data.json` 和 `vercel_app/data/rate_config.json`
+- 运行数据：`vercel_app/data/` 下的协议价、旺季附加费版本表和燃油配置。
 - 统计：Vercel API 写入 Supabase
 - 燃油费：GitHub Actions 定时检查，变化时更新配置，Vercel 自动部署。Cloudflare Worker 仅提供查询。
 
@@ -19,6 +19,8 @@
 - 不再用手动 `vercel deploy` 快照作为长期生产发布方式。
 
 ## 常规更新流程
+
+遇到自动化失败先看[核价可靠性清单](reliability.md)，依次区分取数、配置入库和生产展示。只读回归检查不会写 GitHub 或部署；需要验证 GitHub 是否能直接读取 EIA XLS 时，可手动运行 `FedEx quote regression` 的可选探针。
 
 ### 1. 更新 IP / IE 协议价
 
@@ -51,14 +53,10 @@ npm run build
 
 适用场景：FedEx 发布新的 Demand Surcharge / 旺季附加费 PDF。
 
-1. 把新 PDF 放到 `data_raw/`。
-2. 只读取“中国大陆出口的国际货件”口径。
-3. 按 PDF 后面脚注的区域国家清单重建国家到旺季大区映射。
-4. 费率为 0 的区域，旺季附加费为 0。
-5. 费率大于 0 的区域，按 PDF 最低收费规则计算。
-6. 匹配不到的国家/地区保留 `Need Review`，不要猜。
-7. 重新生成 `vercel_app/data/fedex_ip_ie_data.json`。
-8. 跑 `npm run smoke` 和 `npm run build`。
+1. Mac 每月 1 日、15 日北京时间 16:37 检查中文公告，将新版原件存到 `~/FedEx-Demand-PDFs`。GitHub 不再定时下载旺季 PDF。下载只存档，不改线上报价。
+2. 确认需上线时，取得同版官方英文 PDF。用 `scripts/demand_watchdog.py --pdf-url` 校验人民币出口列、IP/IE 费率、最低收费、生效周期和区域脚注；不使用进口或 G3P 费率。
+3. 验证通过后，加 `--write` 更新 `vercel_app/data/demand_schedule.json`。常规费率调整不用重建 `fedex_ip_ie_data.json`；区域或服务定义变化时，停更并人工核对映射。
+4. 运行 `npm --prefix vercel_app run smoke` 和 `npm --prefix vercel_app run build`。核对版本表后提交推送，由 Vercel 部署并按北京时间生效。GitHub 仍保留手动验证和发布入口，但若云端无法读取官方文件，走本地验证。
 
 ### 3. 更新燃油附加费
 
@@ -80,9 +78,9 @@ npm run build
 
 当前定时：
 
-- Cloudflare Worker 不再使用 Cron，查询接口仍提供本周费率。
+- Cloudflare Worker 不再使用 Cron，查询接口仍提供本周费率，并在 EIA 历史网页失败时自动回退解析同一周度序列官方 XLS。
 - GitHub Actions watchdog：北京时间周一 08:23、10:43、12:23、14:43、16:23、18:43、20:23、22:43，以及周二至周五 08:23。
-- 提前准备：每天北京时间 07:17、16:17；也可手动运行 watchdog 的 `prepare-next` 模式。只预存有匹配 EIA 观测的下周费率，未变化不写；不改变当周报价，到日由网页自动选用。
+- 提前准备：每周四至周日北京时间 16:17（`17 8 * * 0,4,5,6`）；也可手动运行 watchdog 的 `prepare-next` 模式。只预存有匹配 EIA 观测的下周费率，未变化不写；不改变当周报价，到日由网页自动选用。
 
 若本周费率已写入，定时任务记录 `ALREADY_CURRENT` 后退出；否则通过公开 `/fuel-current` 读取本周有效结果并提交。手动运行不跳过复查，适用于核对同周数据修订。两条路径共用 Worker 和 EIA 数据源，不修改费率口径。GitHub 的实际运行时间可能晚于 Cron，核对时优先看日志的触发表达式、执行时间和写入结果。
 

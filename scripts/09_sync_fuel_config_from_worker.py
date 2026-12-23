@@ -35,7 +35,9 @@ def fetch_text(url: str, timeout: int = 20, *, user_agent: str = "fedex-fuel-syn
     try:
         with urlopen(request, timeout=timeout) as response:
             return response.read().decode("utf-8")
-    except (HTTPError, URLError, OSError) as error:
+    except (URLError, OSError) as error:
+        if isinstance(error, HTTPError) and error.code == 403:
+            raise
         return fetch_text_with_curl(url, timeout, error, user_agent)
 
 
@@ -53,10 +55,13 @@ def fetch_text_with_curl(url: str, timeout: int, original_error: BaseException, 
 
 
 def load_json(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
+    config = json.loads(path.read_text(encoding="utf-8"))
+    validate_fuel_schedule(config)
+    return config
 
 
 def save_json(path: Path, payload: dict[str, Any]) -> None:
+    validate_fuel_schedule(payload)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
@@ -97,9 +102,26 @@ def build_fuel_item(worker: dict[str, Any]) -> dict[str, Any]:
 
 def validate_rates(item: dict[str, Any]) -> None:
     fedex, buffer, total = (item[key] for key in ("fedex_fuel_rate", "fuel_buffer_rate", "default_fuel_rate"))
-    if not (0 < fedex <= 1 and 0 < total <= 1 and buffer >= 0
+    if not (all(type(rate) in (int, float) for rate in (fedex, buffer, total))
+            and 0 < fedex <= 1 and 0 < total <= 1 and buffer >= 0
             and math.isclose(fedex + buffer, total, abs_tol=0.000002)):
         raise ValueError("Worker fuel rates are invalid or inconsistent.")
+
+
+def validate_fuel_schedule(config: dict[str, Any]) -> None:
+    schedule = config.get("fuel_schedule", [])
+    if not isinstance(schedule, list):
+        raise ValueError("Fuel schedule must be a list.")
+    previous = date.min
+    for row in schedule:
+        monday = date.fromisoformat(row["start_date"])
+        if (monday <= previous or monday != week_start(monday)
+                or row["start_date"] != str(monday)
+                or row["end_date"] != str(monday + timedelta(days=6))
+                or row["label"] != fuel_week_label(monday)):
+            raise ValueError("Fuel schedule must contain unique, ordered Beijing Monday-Sunday periods.")
+        validate_rates(row)
+        previous = monday
 
 
 def published_week(config: dict, today: date) -> dict | None:
@@ -170,12 +192,14 @@ def stage_next_week(
     config: dict[str, Any], payload: dict[str, Any], monday: date
 ) -> tuple[dict[str, Any], str]:
     week = payload.get("fedex_apply_week") or {}
-    if week.get("start_date") != str(monday):
+    if (payload.get("status") == "NEXT_WEEK_PENDING" and week.get("start_date")
+            and date.fromisoformat(week["start_date"]) < monday):
         return config, "NEXT_WEEK_PENDING"
     if payload.get("status") != "OK":
         raise ValueError("Could not calculate fuel rates for the next Beijing week.")
     item = build_fuel_item(payload)
-    if item["label"] != fuel_week_label(monday) or item["end_date"] != str(monday + timedelta(days=6)):
+    if (item["start_date"] != str(monday) or item["label"] != fuel_week_label(monday)
+            or item["end_date"] != str(monday + timedelta(days=6))):
         raise ValueError("Next fuel week has invalid dates.")
     validate_rates(item)
     schedule = merge_schedule(config, item)
@@ -187,8 +211,7 @@ def stage_next_week(
 def prepare_next_week(config: dict[str, Any], today: date) -> int:
     monday = week_start(today) + timedelta(days=7)
     source = runpy.run_path(str(Path(__file__).with_name("06_check_fedex_fuel_official_sources.py")))
-    html = fetch_text(source["EIA_URL"], user_agent="Mozilla/5.0")
-    payload = source["build_payload"](float(config["fuel_buffer_rate"]), as_of=monday, html=html)
+    payload = source["build_payload"](float(config["fuel_buffer_rate"]), as_of=monday, fetch_html=fetch_text)
     latest_observation = payload.get("newest_eia_price")
     if not latest_observation:
         raise ValueError("No EIA weekly observations could be parsed.")
@@ -199,6 +222,7 @@ def prepare_next_week(config: dict[str, Any], today: date) -> int:
         "status": status,
         "fuel_week": fuel_week_label(monday),
         "newest_eia_week_end_date": latest_observation["week_end_date"],
+        "eia_source": payload["sources"]["eia_weekly_usgc_jet_fuel"],
     }, ensure_ascii=False))
     return 0
 
@@ -222,7 +246,7 @@ def main(*, skip_if_current: bool = False, prepare_next: bool = False) -> int:
         print(f"Worker unavailable or invalid ({type(error).__name__}); checking EIA directly.", file=sys.stderr)
         source = runpy.run_path(str(Path(__file__).with_name("06_check_fedex_fuel_official_sources.py")))
         worker = source["build_payload"](float(config["fuel_buffer_rate"]), as_of=today,
-                                         html=fetch_text(source["EIA_URL"], user_agent="Mozilla/5.0"))
+                                         fetch_html=fetch_text)
         next_config, changed = sync_config(config, worker, today)
         next_config["fuel_update_method"] = "GitHub Actions direct EIA fallback."
 
@@ -232,6 +256,7 @@ def main(*, skip_if_current: bool = False, prepare_next: bool = False) -> int:
     print(json.dumps({
         "status": "UPDATED" if changed else "UNCHANGED",
         "worker_checked_at_utc": worker.get("checked_at_utc"),
+        "eia_source": (worker.get("sources") or {}).get("eia_weekly_usgc_jet_fuel"),
         "fuel_week": worker.get("fedex_apply_week", {}).get("label"),
         "fedex_fuel_rate_percent": worker.get("fedex_fuel_rate_percent"),
         "tool_fuel_rate_percent": worker.get("tool_fuel_rate_percent"),

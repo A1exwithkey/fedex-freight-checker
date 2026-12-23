@@ -58,7 +58,7 @@ export default function Home() {
   const [manualCountry, setManualCountry] = useState("");
   const [weightInput, setWeightInput] = useState("10.00");
   const [fuelOverride, setFuelOverride] = useState<string | null>(null);
-  const defaultFuelInput = (activeFuel.default_fuel_rate * 100).toFixed(2);
+  const defaultFuelInput = activeFuel ? (activeFuel.default_fuel_rate * 100).toFixed(2) : "";
   const fuelRateInput = fuelOverride ?? defaultFuelInput;
   const [redundancyInput, setRedundancyInput] = useState<string>(() =>
     String(Number(((DEFAULT_MARKUP - 1) * 100).toFixed(2)))
@@ -121,8 +121,9 @@ export default function Home() {
   const fuelValid = Number.isFinite(fuelRate) && fuelRate >= 0;
   const exchangeRate = Number(exchangeInput);
   const exchangeValid = Number.isFinite(exchangeRate) && exchangeRate > 0;
-  const fuelExpired = !activeFuel.endDate || activeFuel.endDate < asOfDate;
-  const usingDefaultFuel = fuelRate === Number(activeFuel.default_fuel_rate.toFixed(4));
+  const fuelExpired = !activeFuel || activeFuel.endDate < asOfDate;
+  const usingDefaultFuel = activeFuel && fuelRate === Number(activeFuel.default_fuel_rate.toFixed(4));
+  const fuelPeriod = activeFuel?.fuel_effective_label ?? "待核实";
   const activeSeasonalDate = seasonalEffectiveDate(asOfDate);
   const seasonalEnd = seasonalVersion(asOfDate)?.end;
   const results = (["IP", "IE"] as ServiceType[]).map((serviceType) =>
@@ -180,10 +181,10 @@ export default function Home() {
                 <AuditRow label="网页版本" value={`${APP_VERSION} · ${APP_RELEASE_DATE}`} />
                 <AuditRow label="IP / IE 协议价" value={config.ip_rate_effective_date} />
                 <AuditRow label="旺季附加费" value={activeSeasonalDate} />
-                <AuditRow label="燃油附加费周期" value={activeFuel.fuel_effective_label} />
+                <AuditRow label="燃油附加费周期" value={fuelPeriod} />
                 <AuditRow
                   label="燃油费构成"
-                  value={`${percent(activeFuel.fedex_fuel_rate)} + 冗余 ${(activeFuel.fuel_buffer_rate * 100).toFixed(0)}% = ${percent(activeFuel.default_fuel_rate)}`}
+                  value={activeFuel ? `${percent(activeFuel.fedex_fuel_rate)} + 冗余 ${(activeFuel.fuel_buffer_rate * 100).toFixed(0)}% = ${percent(activeFuel.default_fuel_rate)}` : "待核实"}
                 />
                 <AuditRow label="汇率 USD/CNY" value={exchangeValid ? `1 USD = ${exchangeInput} CNY` : "待输入有效汇率"} />
               </div>
@@ -376,7 +377,9 @@ export default function Home() {
           )}
           {fuelExpired && (
             <p className="quote-warning" role="status">
-              {usingDefaultFuel ? "燃油费周期已过期，当前报价沿用上次费率。" : "燃油费周期已过期，当前报价使用手动输入费率。"}请在正式报价前核实。
+              {!activeFuel
+                ? "未找到已生效的燃油费率。"
+                : usingDefaultFuel ? "燃油费周期已过期，当前报价沿用上次费率。" : "燃油费周期已过期，请核对手动输入的费率。"}请在正式报价前核实。
             </p>
           )}
           {weightKg > 68 && (
@@ -402,11 +405,11 @@ export default function Home() {
                 </div>
                 <div>
                   <dt>燃油周期</dt>
-                  <dd>{activeFuel.fuel_effective_label}</dd>
+                  <dd>{fuelPeriod}</dd>
                 </div>
                 <div>
                   <dt>燃油构成</dt>
-                  <dd>{percent(activeFuel.fedex_fuel_rate)} + {(activeFuel.fuel_buffer_rate * 100).toFixed(0)}% = {percent(activeFuel.default_fuel_rate)}</dd>
+                  <dd>{activeFuel ? `${percent(activeFuel.fedex_fuel_rate)} + ${(activeFuel.fuel_buffer_rate * 100).toFixed(0)}% = ${percent(activeFuel.default_fuel_rate)}` : "待核实"}</dd>
                 </div>
               </dl>
             </section>

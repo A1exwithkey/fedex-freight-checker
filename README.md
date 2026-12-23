@@ -207,6 +207,7 @@ python3 -m venv .venv
 ## 项目维护
 
 - 系统架构：`docs/system_architecture.md`
+- 历史问题、回归防线与剩余风险：[核价可靠性清单](docs/reliability.md)
 - 数据版本清单：`docs/data_version_manifest.md`
 - 运维手册：`docs/operations_manual.md`
 - 发布检查清单：`docs/release_checklist.md`
@@ -231,10 +232,10 @@ python3 scripts/08_health_check.py
 
 燃油自动化兜底：
 
-- Cloudflare Worker 只保留查询和缓存刷新接口，不配置 Cron；发布及定时任务由 GitHub Actions 负责。
-- GitHub 每天北京时间 07:17、16:17 检查 EIA 官方周价，数据可用即预存下周费率，只更新 `fuel_schedule`。数据未公布或未变化时不产生提交；网页到生效日才启用。
+- Cloudflare Worker 只保留查询和缓存刷新接口，不配置 Cron；发布及定时任务由 GitHub Actions 负责。Worker 与 GitHub Actions 均支持在 EIA 历史网页失败时自动回退读取同一周度序列的官方 XLS。
+- GitHub 每周四至周日北京时间 16:17（`17 8 * * 0,4,5,6`）检查 EIA 官方周价，数据可用即预存下周费率，只更新 `fuel_schedule`。数据未公布或未变化时不产生提交；网页到生效日才启用。
 - GitHub Actions watchdog：北京时间周一 08:23、10:43、12:23、14:43、16:23、18:43、20:23、22:43，周二至周五 08:23。仅当本周费率未写入时才查询 Worker 并尝试同步 `rate_config.json`；手动运行始终复查。
-- 本周未入库且 Worker 无法提供有效结果时，定时补查直接使用 EIA。Cron 为计划时间，不保证准点执行。Cloudflare Worker 的发布独立于仓库推送。
+- 本周未入库且 Worker 无法提供有效结果时，定时补查直接使用 EIA。预存、补查及 Worker 查询遇到 EIA 历史网页读取失败时，都会尝试同一周度序列的官方 XLS，不用旧观测补写未来周期。Python 工作流会安装 `xlrd==2.0.2`，Worker 内置零依赖 BIFF8 `.xls` 解析器。Cron 为计划时间，不保证准点执行。Cloudflare Worker 的发布独立于仓库推送。
 
 ## 当前风险点
 

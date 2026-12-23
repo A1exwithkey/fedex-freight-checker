@@ -8,3 +8,9 @@ crons = []
 
 [vars]
 FUEL_BUFFER_RATE = "0.03"
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true

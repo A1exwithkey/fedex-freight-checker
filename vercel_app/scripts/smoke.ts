@@ -30,10 +30,14 @@ const beforeMonday = todayIso(new Date("2026-12-20T15:59:59Z"));
 const atMonday = todayIso(new Date("2026-12-20T16:00:00Z"));
 assert.equal(beforeMonday, "2026-12-20");
 assert.equal(atMonday, "2026-12-21");
-assert.equal(activeFuelConfig(fuelTimingConfig, beforeMonday).default_fuel_rate, 0.4475);
-assert.equal(activeFuelConfig(fuelTimingConfig, atMonday).default_fuel_rate, stagedFuel.default_fuel_rate);
-assert.equal(activeFuelConfig(fuelTimingConfig, atMonday).fuel_effective_label, stagedFuel.label);
-assert.equal(activeFuelConfig({ ...fuelTimingConfig, fuel_schedule: [] }, atMonday).endDate, "2026-12-20");
+assert.equal(activeFuelConfig(fuelTimingConfig, beforeMonday)?.default_fuel_rate, 0.4475);
+assert.equal(activeFuelConfig(fuelTimingConfig, atMonday)?.default_fuel_rate, stagedFuel.default_fuel_rate);
+assert.equal(activeFuelConfig(fuelTimingConfig, atMonday)?.fuel_effective_label, stagedFuel.label);
+assert.equal(activeFuelConfig({ ...fuelTimingConfig, fuel_schedule: [] }, atMonday)?.endDate, "2026-12-20");
+const futureOnly = { ...fuelTimingConfig, fuel_effective_label: stagedFuel.label };
+assert.equal(activeFuelConfig(futureOnly, beforeMonday), null);
+assert.equal(activeFuelConfig({ ...futureOnly, fuel_schedule: [] }, beforeMonday), null);
+assert.equal(activeFuelConfig(futureOnly, atMonday)?.fuel_effective_label, stagedFuel.label);
 console.log("Staged fuel switches at Monday midnight in Beijing without a new deployment.");
 
 const fixtureFuelRate = 0.52;

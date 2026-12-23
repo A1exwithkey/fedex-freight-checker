@@ -12,4 +12,5 @@ vercel_app/.vercel/
 vercel_app/out/
 vercel_app/design_options/
 vercel_app/design_review_snapshot.html
+*.tsbuildinfo
 data_raw/需求附加费-*.pdf

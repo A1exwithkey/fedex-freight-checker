@@ -1,0 +1,52 @@
+name: FedEx quote regression
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      probe_eia:
+        description: "Also test the official EIA workbook from this runner (read-only)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - name: Verify source guards and date boundaries
+        run: |
+          python -m pip install pypdf==6.21.4
+          python -B -m unittest discover -s scripts
+          node --test cloudflare/fuel-surcharge-worker/src/index.test.mjs
+      - name: Verify quote calculations and data
+        working-directory: vercel_app
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm run smoke
+      - name: Probe the official EIA workbook
+        if: github.event_name == 'workflow_dispatch' && inputs.probe_eia
+        run: |
+          python -m pip install xlrd==2.0.2
+          python -B - <<'PY'
+          import runpy
+          source = runpy.run_path("scripts/06_check_fedex_fuel_official_sources.py")
+          observations = source["parse_eia_workbook"](source["fetch_eia_workbook"]())
+          print("Latest official workbook observation:", observations[-1]["week_end_date"])
+          PY
