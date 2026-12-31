@@ -7,14 +7,6 @@
   "default_fuel_rate": 0.4475,
   "fuel_schedule": [
     {
-      "start_date": "2026-12-07",
-      "end_date": "2026-12-13",
-      "label": "2026-12-07 至 2026-12-13",
-      "fedex_fuel_rate": 0.4325,
-      "fuel_buffer_rate": 0.03,
-      "default_fuel_rate": 0.4625
-    },
-    {
       "start_date": "2026-12-14",
       "end_date": "2026-12-20",
       "label": "2026-12-14 至 2026-12-20",
@@ -37,6 +29,14 @@
       "fedex_fuel_rate": 0.3825,
       "fuel_buffer_rate": 0.03,
       "default_fuel_rate": 0.4125
+    },
+    {
+      "start_date": "2027-01-04",
+      "end_date": "2027-01-10",
+      "label": "2027-01-04 至 2027-01-10",
+      "fedex_fuel_rate": 0.385,
+      "fuel_buffer_rate": 0.03,
+      "default_fuel_rate": 0.415
     }
   ],
   "default_exchange_rate": 6.5,
