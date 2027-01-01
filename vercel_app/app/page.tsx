@@ -2,28 +2,50 @@
 
 import { track } from "@vercel/analytics";
 import { useEffect, useMemo, useRef, useState } from "react";
+import demandSchedule from "../data/demand_schedule.json";
+import dhlFuelData from "../data/dhl_fuel_schedule.json";
+import dhlTariffData from "../data/dhl_rates.json";
 import fedexData from "../data/fedex_ip_ie_data.json";
 import rateConfig from "../data/rate_config.json";
-import demandSchedule from "../data/demand_schedule.json";
 import { APP_RELEASE_DATE, APP_VERSION } from "../lib/app-release";
 import {
   DEFAULT_COUNTRY_LABEL,
   DEFAULT_EXCHANGE_RATE,
   DEFAULT_MARKUP,
   calculateQuote,
-  dropdownOptions
+  dropdownOptions,
+  lookupCountry,
 } from "../lib/calculator";
+import {
+  calculateDhlEstimate,
+  currentDhlFuel,
+  quoteDhl,
+  resolveDhlName,
+  type CarrierEstimate,
+  type DhlFuelSchedule,
+  type DhlTariff,
+} from "../lib/dhl-quote";
 import { activeFuelConfig, todayIso } from "../lib/fuel-config";
-import type { FedExData, QuoteResult, RateConfig, ServiceType } from "../lib/types";
-import { seasonalEffectiveDate, seasonalVersion } from "../lib/seasonal-surcharge";
+import { seasonalEffectiveDate } from "../lib/seasonal-surcharge";
+import type { FedExData, RateConfig } from "../lib/types";
 
 const data = fedexData as FedExData;
 const config = rateConfig as RateConfig;
-// Deployment checks need to see staged versions even before client-side date selection.
-const fuelVersions = config.fuel_schedule?.map(row =>
-  [row.start_date, row.end_date, percent(row.fedex_fuel_rate), percent(row.default_fuel_rate)].join(":")
-).join("|");
-const demandVersions = demandSchedule.map(row => [row.start, row.end ?? "", row.sha256].join(":")).join("|");
+const dhlTariff = dhlTariffData as DhlTariff;
+const dhlFuelSchedule = dhlFuelData as DhlFuelSchedule;
+
+function formatPercent(value: number): string {
+  return `${(value * 100).toFixed(2)}%`;
+}
+
+// Deployment checks inspect SSR attributes before client-side date selection.
+const fuelVersions = config.fuel_schedule
+  ?.map((row) => [row.start_date, row.end_date, formatPercent(row.fedex_fuel_rate), formatPercent(row.default_fuel_rate)].join(":"))
+  .join("|") ?? "";
+const demandVersions = demandSchedule.map((row) => [row.start, row.end ?? "", row.sha256].join(":")).join("|");
+const dhlFuelVersions = dhlFuelSchedule.weeks
+  .map((row) => [row.start, row.end, formatPercent(row.rate), formatPercent(row.rate + dhlFuelSchedule.fuel_buffer_rate)].join(":"))
+  .join("|");
 
 type StatsSnapshot = {
   status: "OK" | "Not Configured" | "Need Review";
@@ -32,45 +54,90 @@ type StatsSnapshot = {
   quotes: number | null;
 };
 
-function money(value: number | null): string {
-  if (value === null || !Number.isFinite(value)) {
-    return "Need Review";
-  }
-  return value.toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2
-  });
-}
+type ServiceKey = "Ip" | "Ie" | "Dhl" | "Special";
 
-function percent(value: number): string {
-  return `${(value * 100).toFixed(2)}%`;
+const SERVICE_LABELS: Record<ServiceKey, string> = {
+  Ip: "FedEx 国际优先",
+  Ie: "FedEx 国际经济",
+  Dhl: "DHL 环球快递",
+  Special: "DHL 重货特价",
+};
+
+const QUICK_WEIGHTS = [0.5, 1, 5, 10] as const;
+
+const CHANGELOG_ITEMS: Array<{ version: string; date: string; summary: string }> = [
+  { version: APP_VERSION, date: APP_RELEASE_DATE, summary: "新增 DHL 环球快递与重货特价同屏对比，接入 FedEx 2027 新协议价。" },
+  { version: "v3.4", date: "2026-12-07", summary: "UI 微调；默认汇率设为 6.5；燃油费每周多次检查。" },
+  { version: "v3.3", date: "2026-08-20", summary: "更新页面 UI 与数据参考展示。" },
+  { version: "v3.2", date: "2026-06-22", summary: "补齐项目结构、数据清单和健康检查。" },
+  { version: "v3.1", date: "2026-06-15", summary: "接入 GitHub / Vercel 自动部署与燃油发布链路。" },
+  { version: "v3.0", date: "2026-06-07", summary: "上线 IP / IE 同屏核价与云端统计。" },
+  { version: "v2.0", date: "2026-05-24", summary: "优化核价页面并加入燃油自动检查。" },
+  { version: "v1.1", date: "2026-05-20", summary: "加入旺季附加费和可配置燃油费率。" },
+  { version: "v1.0", date: "2026-05-17", summary: "首个网页试算版本上线。" },
+];
+
+const moneyFmt = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+function fmtMoney(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return "—";
+  return moneyFmt.format(value);
 }
 
 function optionLabel(value: string): string {
   return value.replace(" - ", " · ");
 }
 
+function fallbackCopy(text: string): boolean {
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.className = "sr-only-copy";
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  ta.remove();
+  return ok;
+}
+
 export default function Home() {
-  const options = useMemo(() => dropdownOptions(data), []);
+  const fedexOptions = useMemo(() => dropdownOptions(data), []);
+  const extraDhlOptions = useMemo(() => {
+    const listed = new Set(
+      fedexOptions.map((label) => resolveDhlName(dhlTariff.zones, label, lookupCountry(label, data.country_alias)))
+    );
+    return Object.keys(dhlTariff.zones)
+      .filter((name) => !listed.has(name))
+      .sort((a, b) => a.localeCompare(b, "zh-CN"));
+  }, [fedexOptions]);
+
   const [asOfDate, setAsOfDate] = useState(config.web_version);
-  const activeFuel = useMemo(() => activeFuelConfig(config, asOfDate), [asOfDate]);
   const [selectedCountry, setSelectedCountry] = useState(DEFAULT_COUNTRY_LABEL);
   const [manualCountry, setManualCountry] = useState("");
-  const [weightInput, setWeightInput] = useState("10.00");
-  const [fuelOverride, setFuelOverride] = useState<string | null>(null);
-  const defaultFuelInput = activeFuel ? (activeFuel.default_fuel_rate * 100).toFixed(2) : "";
-  const fuelRateInput = fuelOverride ?? defaultFuelInput;
-  const [redundancyInput, setRedundancyInput] = useState<string>(() =>
+  const [weightInput, setWeightInput] = useState("1");
+  const [exchangeInput, setExchangeInput] = useState(String(config.default_exchange_rate ?? DEFAULT_EXCHANGE_RATE));
+  const [fedexFuelOverride, setFedexFuelOverride] = useState<string | null>(null);
+  const [dhlFuelOverride, setDhlFuelOverride] = useState<string | null>(null);
+  const [redundancyInput, setRedundancyInput] = useState(
     String(Number(((DEFAULT_MARKUP - 1) * 100).toFixed(2)))
   );
-  const [exchangeInput, setExchangeInput] = useState(String(config.default_exchange_rate ?? DEFAULT_EXCHANGE_RATE));
+  const [toastMsg, setToastMsg] = useState("");
+  const [toastVisible, setToastVisible] = useState(false);
   const [quoteRevision, setQuoteRevision] = useState(0);
   const quoteRevisionRef = useRef(0);
+  const toastTimerRef = useRef<number | null>(null);
+  const dataRefDetailsRef = useRef<HTMLDetailsElement>(null);
+  const changelogDetailsRef = useRef<HTMLDetailsElement>(null);
   const [stats, setStats] = useState<StatsSnapshot>({
     status: "Not Configured",
     visitors: null,
     visits: null,
-    quotes: null
+    quotes: null,
   });
 
   useEffect(() => {
@@ -84,64 +151,195 @@ export default function Home() {
     };
   }, []);
 
+  useEffect(() => {
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (dataRefDetailsRef.current?.open && !dataRefDetailsRef.current.contains(target)) {
+        dataRefDetailsRef.current.open = false;
+      }
+      if (changelogDetailsRef.current?.open && !changelogDetailsRef.current.contains(target)) {
+        changelogDetailsRef.current.open = false;
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        if (dataRefDetailsRef.current) dataRefDetailsRef.current.open = false;
+        if (changelogDetailsRef.current) changelogDetailsRef.current.open = false;
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
+
   async function sendStatsEvent(type: "visit" | "quote", status?: "OK" | "Need Review") {
     try {
       let visitorId = window.localStorage.getItem("fedex_checker_visitor_id");
       if (!visitorId) {
-        visitorId = window.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+        visitorId = window.crypto?.randomUUID?.() ?? `v_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
         window.localStorage.setItem("fedex_checker_visitor_id", visitorId);
       }
-
       const response = await fetch("/api/stats", {
         method: "POST",
-        headers: {
-          "content-type": "application/json"
-        },
-        body: JSON.stringify({ type, visitorId, status })
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type, visitorId, status }),
       });
-
-      if (response.ok) {
-        setStats((await response.json()) as StatsSnapshot);
-      }
+      const payload = (await response.json()) as StatsSnapshot;
+      setStats(payload);
     } catch {
-      setStats((current) => (current.status === "OK" ? current : { ...current, status: "Need Review" }));
+      setStats({ status: "Need Review", visitors: null, visits: null, quotes: null });
     }
   }
 
   useEffect(() => {
-    sendStatsEvent("visit");
+    void sendStatsEvent("visit");
   }, []);
 
-  const countryInput = manualCountry.trim() || selectedCountry;
+  const activeFedexFuel = useMemo(() => activeFuelConfig(config, asOfDate), [asOfDate]);
+  const activeDhlFuel = useMemo(() => currentDhlFuel(dhlFuelSchedule.weeks, asOfDate), [asOfDate]);
+
+  const defaultFedexFuelStr = activeFedexFuel ? (activeFedexFuel.default_fuel_rate * 100).toFixed(2) : "";
+  const defaultDhlFuelStr = activeDhlFuel
+    ? ((activeDhlFuel.rate + dhlFuelSchedule.fuel_buffer_rate) * 100).toFixed(2)
+    : "";
+
+  const fedexFuelInput = fedexFuelOverride ?? defaultFedexFuelStr;
+  const dhlFuelInput = dhlFuelOverride ?? defaultDhlFuelStr;
+
+  const rawDestination = manualCountry.trim() || selectedCountry;
+  const destination = rawDestination.startsWith("dhl:") ? rawDestination.slice(4) : rawDestination;
   const weightKg = Number(weightInput);
-  const fuelRate = fuelRateInput.trim() ? Number(fuelRateInput) / 100 : NaN;
-  const redundancy = redundancyInput.trim() ? Number(redundancyInput) : NaN;
-  const redundancyValid = Number.isFinite(redundancy) && redundancy >= 0;
-  const markup = redundancyValid ? 1 + redundancy / 100 : NaN;
-  const fuelValid = Number.isFinite(fuelRate) && fuelRate >= 0;
   const exchangeRate = Number(exchangeInput);
-  const exchangeValid = Number.isFinite(exchangeRate) && exchangeRate > 0;
-  const fuelExpired = !activeFuel || activeFuel.endDate < asOfDate;
-  const usingDefaultFuel = activeFuel && fuelRate === Number(activeFuel.default_fuel_rate.toFixed(4));
-  const fuelPeriod = activeFuel?.fuel_effective_label ?? "待核实";
-  const activeSeasonalDate = seasonalEffectiveDate(asOfDate);
-  const seasonalEnd = seasonalVersion(asOfDate)?.end;
-  const results = (["IP", "IE"] as ServiceType[]).map((serviceType) =>
-    calculateQuote(data, {
-      asOfDate,
-      serviceType,
-      countryInput,
-      weightKg,
-      fuelRate,
-      markup,
-      exchangeRate
-    })
+  const fedexFuelRate = fedexFuelInput.trim() === "" ? NaN : Number(fedexFuelInput) / 100;
+  const dhlFuelRate = dhlFuelInput.trim() === "" ? NaN : Number(dhlFuelInput) / 100;
+  const redundancyRate = redundancyInput.trim() === "" ? NaN : Number(redundancyInput) / 100;
+  const markup = Number.isFinite(redundancyRate) && redundancyRate >= 0 ? 1 + redundancyRate : NaN;
+
+  const fedexMatch = useMemo(() => lookupCountry(destination, data.country_alias), [destination]);
+  const dhlName = useMemo(
+    () => resolveDhlName(dhlTariff.zones, destination, fedexMatch),
+    [destination, fedexMatch]
   );
-  const primaryResult = results[0];
-  const allOk = results.every((result) => result.status === "OK");
-  const dataOk = allOk && !fuelExpired;
-  const countryMatched = primaryResult.matchedCountry !== "Need Review" &&
-    primaryResult.ipZone !== "Need Review";
+
+  const dhlFreeDemand = asOfDate >= dhlTariff.asOf && asOfDate <= dhlTariff.demandFreeUntil;
+  const dhlDemandStatus = dhlFreeDemand ? "合同期内免费" : "合同减免待核";
+  const activeSeasonalDate = seasonalEffectiveDate(asOfDate);
+
+  const ipResult = useMemo(
+    () =>
+      calculateQuote(data, {
+        asOfDate,
+        serviceType: "IP",
+        countryInput: destination,
+        weightKg,
+        fuelRate: fedexFuelRate,
+        markup,
+        exchangeRate,
+      }),
+    [asOfDate, destination, weightKg, fedexFuelRate, markup, exchangeRate]
+  );
+
+  const ieResult = useMemo(
+    () =>
+      calculateQuote(data, {
+        asOfDate,
+        serviceType: "IE",
+        countryInput: destination,
+        weightKg,
+        fuelRate: fedexFuelRate,
+        markup,
+        exchangeRate,
+      }),
+    [asOfDate, destination, weightKg, fedexFuelRate, markup, exchangeRate]
+  );
+
+  const dhlQuote = useMemo(() => quoteDhl(dhlTariff, dhlName, weightKg), [dhlName, weightKg]);
+
+  const estimates = useMemo<Record<ServiceKey, CarrierEstimate>>(() => {
+    const toFedex = (res: typeof ipResult): CarrierEstimate => {
+      const buffer =
+        res.finalCny !== null && res.baseCny !== null && res.demandSurchargeCny !== null && res.fuelCny !== null
+          ? res.finalCny - (res.baseCny + res.demandSurchargeCny + res.fuelCny)
+          : null;
+      return {
+        usd: res.finalUsd,
+        base: res.baseCny,
+        fuel: res.fuelCny,
+        demand: res.demandSurchargeCny,
+        buffer,
+        total: res.finalCny,
+        baseNote: res.baseCny === null ? "" : res.baseFreightNote,
+      };
+    };
+
+    const dhlBaseNote =
+      dhlQuote.weight === null
+        ? ""
+        : dhlQuote.weight > 30 && dhlQuote.base !== null
+          ? `${fmtMoney(dhlQuote.base / dhlQuote.weight)} CNY/kg × ${dhlQuote.weight} kg`
+          : `查表重量 ${dhlQuote.weight} kg`;
+
+    return {
+      Ip: toFedex(ipResult),
+      Ie: toFedex(ieResult),
+      Dhl: calculateDhlEstimate(
+        dhlQuote.base,
+        dhlFreeDemand && dhlQuote.base !== null ? 0 : null,
+        dhlFuelRate,
+        markup,
+        exchangeRate,
+        dhlBaseNote
+      ),
+      Special: calculateDhlEstimate(
+        dhlQuote.special?.base ?? null,
+        dhlFreeDemand && dhlQuote.special ? 0 : null,
+        dhlFuelRate,
+        markup,
+        exchangeRate,
+        dhlQuote.special ? `${dhlQuote.special.perKg} CNY/kg × ${dhlQuote.special.weight} kg` : ""
+      ),
+    };
+  }, [ipResult, ieResult, dhlQuote, dhlFreeDemand, dhlFuelRate, markup, exchangeRate]);
+
+  const ordinaryPrices = [estimates.Ip.usd ?? Infinity, estimates.Ie.usd ?? Infinity, estimates.Dhl.usd ?? Infinity];
+  const minOrdinary = Math.min(...ordinaryPrices);
+  const bestIp = Number.isFinite(minOrdinary) && ordinaryPrices[0] === minOrdinary;
+  const bestIe = Number.isFinite(minOrdinary) && ordinaryPrices[1] === minOrdinary;
+  const bestDhl = Number.isFinite(minOrdinary) && ordinaryPrices[2] === minOrdinary;
+  const specialEligible = Boolean(dhlQuote.special);
+
+  const matchedDisplayName = fedexMatch?.canonical_country_region ?? dhlName;
+  const ipZone = fedexMatch?.ip_zone;
+  const ieZone = fedexMatch ? (fedexMatch.ie_zone ?? null) : null;
+  const fedexZoneFull =
+    ipZone && ipZone !== "Need Review"
+      ? ipZone === ieZone || ieZone === undefined
+        ? `FedEx Zone ${ipZone}`
+        : `FedEx IP ${ipZone} · IE ${ieZone ?? "待核"}`
+      : "FedEx 分区待匹配";
+  const fedexZoneShort =
+    ipZone && ipZone !== "Need Review"
+      ? ipZone === ieZone || ieZone === undefined
+        ? `FedEx Z${ipZone}`
+        : `FedEx IP ${ipZone}/IE ${ieZone ?? "待核"}`
+      : "FedEx 待匹配";
+  const dhlZoneFull = dhlQuote.zone ? `DHL Zone ${dhlQuote.zone}` : "DHL 分区待匹配";
+  const dhlZoneShort = dhlQuote.zone ? `DHL Z${dhlQuote.zone}` : "DHL 待匹配";
+  const seasonalLabel = fedexMatch?.demand_review_status === "OK" ? fedexMatch.demand_region_cn : "待复核";
+
+  const fedexFuelExpired = Boolean(activeFedexFuel && activeFedexFuel.endDate < asOfDate);
+  const dhlFuelMissing = !activeDhlFuel && dhlFuelOverride === null;
+  const warnings = [
+    fedexFuelExpired ? "FedEx 燃油周期已过期，请复核。" : "",
+    dhlFuelMissing ? "DHL 当期燃油费率待核。" : "",
+    !dhlFreeDemand ? "DHL 需求附加费减免已过预计免费期，请复核。" : "",
+  ].filter(Boolean);
+
+  const dataHealthy = warnings.length === 0;
+  const allOk = estimates.Ip.usd !== null || estimates.Ie.usd !== null || estimates.Dhl.usd !== null;
 
   function markQuoteChanged() {
     quoteRevisionRef.current += 1;
@@ -149,364 +347,719 @@ export default function Home() {
   }
 
   useEffect(() => {
-    if (quoteRevision === 0) {
-      return;
-    }
-
+    if (quoteRevision === 0) return;
     const timeout = window.setTimeout(() => {
-      track("quote_calculated", {
-        status: allOk ? "OK" : "Need Review"
-      });
-      sendStatsEvent("quote", allOk ? "OK" : "Need Review");
+      track("quote_calculated", { status: allOk ? "OK" : "Need Review" });
+      void sendStatsEvent("quote", allOk ? "OK" : "Need Review");
     }, 800);
-
     return () => window.clearTimeout(timeout);
   }, [quoteRevision, allOk]);
 
-  return (
-    <main className="page-shell" data-fuel-versions={fuelVersions} data-demand-versions={demandVersions}>
-      <header className="topbar">
-        <h1>
-          FedEx 运费核价助手 <span className="version-badge">{APP_VERSION}</span>
-        </h1>
-        <div className="header-actions">
-          <details className="data-reference">
-            <summary>数据参考</summary>
-            <div className="popover data-reference-popover">
-              <div className={dataOk ? "reference-status ok" : "reference-status review"}>
-                <span className="status-dot" aria-hidden="true" />
-                {dataOk ? "数据正常" : "部分数据需要复核"}
-              </div>
-              <div className="reference-list">
-                <AuditRow label="网页版本" value={`${APP_VERSION} · ${APP_RELEASE_DATE}`} />
-                <AuditRow label="IP / IE 协议价" value={config.ip_rate_effective_date} />
-                <AuditRow label="旺季附加费" value={activeSeasonalDate} />
-                <AuditRow label="燃油附加费周期" value={fuelPeriod} />
-                <AuditRow
-                  label="燃油费构成"
-                  value={activeFuel ? `${percent(activeFuel.fedex_fuel_rate)} + 冗余 ${(activeFuel.fuel_buffer_rate * 100).toFixed(0)}% = ${percent(activeFuel.default_fuel_rate)}` : "待核实"}
-                />
-                <AuditRow label="汇率 USD/CNY" value={exchangeValid ? `1 USD = ${exchangeInput} CNY` : "待输入有效汇率"} />
-              </div>
-              <p className="reference-note">20.5 kg 及以下按 0.5 kg 向上取整查固定费率；超过 20.5 kg 向上取整至整公斤，再按每公斤费率计费。</p>
-            </div>
-          </details>
-          <details>
-            <summary>更新说明</summary>
-            <div className="popover update-history">
-              <p><strong>{APP_VERSION} · {APP_RELEASE_DATE}</strong><span>UI 微调；默认汇率设为 6.5；燃油费每周多次检查；修复部分小数重量未向上取整、导致无法匹配计费档的问题。</span></p>
-              <p><strong>v3.3 · 2026-08-20</strong><span>更新页面 UI 与数据参考展示。</span></p>
-              <p><strong>v3.2 · 2026-06-22</strong><span>补齐项目结构、数据清单和健康检查。</span></p>
-              <p><strong>v3.1 · 2026-06-15</strong><span>接入 GitHub / Vercel 自动部署与燃油发布链路。</span></p>
-              <p><strong>v3.0 · 2026-06-07</strong><span>上线 IP / IE 同屏核价与云端统计。</span></p>
-              <p><strong>v2.0 · 2026-05-24</strong><span>优化核价页面并加入燃油自动检查。</span></p>
-              <p><strong>v1.1 · 2026-05-20</strong><span>加入旺季附加费和可配置燃油费率。</span></p>
-              <p><strong>v1.0 · 2026-05-17</strong><span>首个网页试算版本上线。</span></p>
-            </div>
-          </details>
-        </div>
-      </header>
+  function showToast(message: string) {
+    setToastMsg(message);
+    setToastVisible(true);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToastVisible(false), 1800);
+  }
 
-      <section className="quote-workbench">
-        <aside className="quote-input-panel" aria-label="核价输入">
-          <section className="input-section destination-section">
-            <h2>目的地</h2>
-            <label className="field-block">
-              <span className="field-label">下拉选择</span>
-              <select
-                value={selectedCountry}
-                onChange={(event) => {
-                  setSelectedCountry(event.target.value);
-                  setManualCountry("");
-                  markQuoteChanged();
-                }}
-              >
-                {options.map((option) => (
-                  <option key={option} value={option}>
-                    {optionLabel(option)}
-                  </option>
+  async function copyServiceQuote(service: ServiceKey) {
+    const est = estimates[service];
+    if (est.usd === null) return;
+    const suffix = service === "Special" ? "（特价建议单独核实）" : "";
+    const text = `${SERVICE_LABELS[service]} · ${matchedDisplayName || destination} · ${weightInput} kg · USD ${fmtMoney(est.usd)}${suffix}`;
+    let copied = false;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      } catch {
+        copied = fallbackCopy(text);
+      }
+    } else {
+      copied = fallbackCopy(text);
+    }
+    showToast(copied ? "✓ 已复制 · 粘贴即可使用" : "无法复制，请手动选取报价");
+  }
+
+  const exchangeValid = Number.isFinite(exchangeRate) && exchangeRate > 0;
+  const fedexFuelLabel = Number.isFinite(fedexFuelRate) ? formatPercent(fedexFuelRate) : "待核";
+  const dhlFuelLabel = Number.isFinite(dhlFuelRate) ? formatPercent(dhlFuelRate) : "待核";
+
+  return (
+    <main
+      className="v4-page"
+      data-fuel-versions={fuelVersions}
+      data-demand-versions={demandVersions}
+      data-dhl-fuel-versions={dhlFuelVersions}
+    >
+      <div className="v4-shell">
+        {/* Top Header */}
+        <header className="v4-card v4-header">
+          <div className="v4-brand">
+            <h1>运费核价助手</h1>
+            <span className="v4-version-badge">{APP_VERSION}</span>
+          </div>
+
+          <div className="v4-header-actions">
+            {/* Data Reference Dropdown */}
+            <details
+              ref={dataRefDetailsRef}
+              className="v4-dropdown"
+              onToggle={(event) => {
+                if (event.currentTarget.open && changelogDetailsRef.current) {
+                  changelogDetailsRef.current.open = false;
+                }
+              }}
+            >
+              <summary>数据参考</summary>
+              <div className="v4-popover v4-ref-popover">
+                <div className={dataHealthy ? "v4-ref-status ok" : "v4-ref-status review"}>
+                  <span className="v4-status-dot" aria-hidden="true" />
+                  <span>{dataHealthy ? "数据正常" : "部分数据需要复核"}</span>
+                  <span className="v4-ref-ver tabular-nums">
+                    {APP_VERSION} · {APP_RELEASE_DATE}
+                  </span>
+                </div>
+
+                <div className="v4-ref-group">
+                  <div className="v4-ref-group-title">FedEx</div>
+                  <div className="v4-ref-row">
+                    <span>协议价</span>
+                    <strong className="tabular-nums">{config.ip_rate_effective_date}</strong>
+                  </div>
+                  <div className="v4-ref-row">
+                    <span>旺季附加费</span>
+                    <strong className="tabular-nums">{activeSeasonalDate}</strong>
+                  </div>
+                  <div className="v4-ref-row">
+                    <span>燃油周期</span>
+                    <strong className="tabular-nums">{activeFedexFuel?.fuel_effective_label ?? "待核实"}</strong>
+                  </div>
+                  <div className="v4-ref-row">
+                    <span>燃油构成</span>
+                    <strong className="tabular-nums">
+                      {activeFedexFuel
+                        ? `${formatPercent(activeFedexFuel.fedex_fuel_rate)} + ${(activeFedexFuel.fuel_buffer_rate * 100).toFixed(0)}% = ${formatPercent(activeFedexFuel.default_fuel_rate)}`
+                        : "待核实"}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="v4-ref-group">
+                  <div className="v4-ref-group-title">DHL</div>
+                  <div className="v4-ref-row">
+                    <span>协议价</span>
+                    <strong className="tabular-nums">{dhlTariff.asOf}</strong>
+                  </div>
+                  <div className="v4-ref-row">
+                    <span>需求附加费</span>
+                    <strong className="tabular-nums">
+                      {dhlFreeDemand ? `合同期内免费（预计至 ${dhlTariff.demandFreeUntil}）` : "合同减免待核"}
+                    </strong>
+                  </div>
+                  <div className="v4-ref-row">
+                    <span>燃油周期</span>
+                    <strong className="tabular-nums">
+                      {activeDhlFuel ? `${activeDhlFuel.start} 至 ${activeDhlFuel.end}` : "待核实"}
+                    </strong>
+                  </div>
+                  <div className="v4-ref-row">
+                    <span>燃油构成</span>
+                    <strong className="tabular-nums">
+                      {activeDhlFuel
+                        ? `${formatPercent(activeDhlFuel.rate)} + ${(dhlFuelSchedule.fuel_buffer_rate * 100).toFixed(0)}% = ${formatPercent(activeDhlFuel.rate + dhlFuelSchedule.fuel_buffer_rate)}`
+                        : "待核实"}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="v4-ref-group">
+                  <div className="v4-ref-group-title">公共参数</div>
+                  <div className="v4-ref-row">
+                    <span>汇率 USD/CNY</span>
+                    <strong className="tabular-nums">{exchangeValid ? `1 USD = ${exchangeInput} CNY` : "待输入有效汇率"}</strong>
+                  </div>
+                  <div className="v4-ref-row">
+                    <span>额外冗余</span>
+                    <strong className="tabular-nums">{Number.isFinite(redundancyRate) ? `${redundancyInput}%` : "待核"}</strong>
+                  </div>
+                </div>
+
+                <p className="v4-ref-note">
+                  FedEx ≤ 20.5 kg 按 0.5 kg 进位，超 20.5 kg 按整公斤；DHL ≤ 30 kg 按 0.5 kg 进位，超 30 kg 按整公斤。
+                </p>
+              </div>
+            </details>
+
+            {/* Changelog Dropdown */}
+            <details
+              ref={changelogDetailsRef}
+              className="v4-dropdown"
+              onToggle={(event) => {
+                if (event.currentTarget.open && dataRefDetailsRef.current) {
+                  dataRefDetailsRef.current.open = false;
+                }
+              }}
+            >
+              <summary>更新说明</summary>
+              <div className="v4-popover v4-changelog-popover">
+                {CHANGELOG_ITEMS.map((item) => (
+                  <div key={item.version} className="v4-changelog-row">
+                    <div className="v4-changelog-meta tabular-nums">
+                      <strong>{item.version}</strong>
+                      <span>{item.date}</span>
+                    </div>
+                    <p>{item.summary}</p>
+                  </div>
                 ))}
-              </select>
-            </label>
-            <label className="field-block manual-destination">
-              <span className="field-label">手动输入目的地（可选）</span>
+              </div>
+            </details>
+          </div>
+        </header>
+
+        {/* Main Equal-Height Two-Column Workbench */}
+        <div className="v4-workbench">
+          {/* Left Input Panel */}
+          <aside className="v4-card v4-left-panel" aria-label="核价输入">
+            <section className="v4-section">
+              <h2>目的地</h2>
+
+              <label htmlFor="countrySelect" className="v4-label">下拉选择</label>
+              <div className="v4-select-wrap">
+                <select
+                  id="countrySelect"
+                  className="v4-input v4-select"
+                  value={selectedCountry}
+                  onChange={(event) => {
+                    setSelectedCountry(event.target.value);
+                    setManualCountry("");
+                    markQuoteChanged();
+                  }}
+                >
+                  {fedexOptions.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {optionLabel(opt)}
+                    </option>
+                  ))}
+                  <optgroup label="其他 DHL 目的地">
+                    {extraDhlOptions.map((name) => (
+                      <option key={name} value={`dhl:${name}`}>
+                        {name}
+                      </option>
+                    ))}
+                  </optgroup>
+                </select>
+                <svg className="v4-chevron" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                  <path
+                    fillRule="evenodd"
+                    d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+              </div>
+
+              <label htmlFor="countrySearch" className="v4-label">手动输入目的地（可选）</label>
               <input
+                id="countrySearch"
+                list="destinationSuggestions"
+                type="text"
                 value={manualCountry}
                 onChange={(event) => {
                   setManualCountry(event.target.value);
                   markQuoteChanged();
                 }}
                 placeholder="请输入国家或地区名称"
+                className="v4-input v4-search-input"
               />
-            </label>
-            <div className={countryMatched ? "match-status ok" : "match-status review"}>
-              <div className="match-primary">
-                <span className="status-dot" aria-hidden="true" />
-                {countryMatched ? (
-                  <>
-                    已匹配：<strong>{primaryResult.matchedCountry}</strong> · Zone {primaryResult.ipZone}
-                  </>
-                ) : (
-                  <>需要复核：国家或地区尚未准确匹配</>
-                )}
-              </div>
-              <div className="match-secondary">
-                {countryMatched ? `旺季规则：${primaryResult.demandRegion}` : "请从下拉列表选择，或输入已收录的国家或地区名称"}
-              </div>
-            </div>
-          </section>
+              <datalist id="destinationSuggestions">
+                {fedexOptions.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {optionLabel(opt)}
+                  </option>
+                ))}
+                {extraDhlOptions.map((name) => (
+                  <option key={`dhl-${name}`} value={name} />
+                ))}
+              </datalist>
 
-          <section className="input-section weight-section">
-            <h2>实际重量</h2>
-            <label className="weight-input-wrap">
-              <input
-                aria-label="实际重量 kg"
-                inputMode="decimal"
-                value={weightInput}
-                onBlur={() => {
-                  if (Number.isFinite(weightKg) && weightKg > 0) setWeightInput(weightKg.toFixed(2));
-                }}
-                onChange={(event) => {
-                  setWeightInput(event.target.value);
-                  markQuoteChanged();
-                }}
-              />
-              <span>kg</span>
-            </label>
-            <div className="weight-presets" aria-label="快捷重量">
-              {[0.5, 1, 5, 10].map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  className={Number(weightInput) === preset ? "active" : ""}
-                  aria-pressed={Number(weightInput) === preset}
-                  onClick={() => {
-                    setWeightInput(preset.toFixed(2));
+              <div className="v4-match-box">
+                <div className="v4-match-head">
+                  <span className="v4-dot-emerald" aria-hidden="true" />
+                  <span className="v4-match-label">已匹配：</span>
+                  <span className="v4-match-name">{matchedDisplayName || "目的地待匹配"}</span>
+                </div>
+                <div className="v4-match-zones">
+                  <span>{fedexZoneFull}</span>
+                  <span className="v4-pipe">|</span>
+                  <span>{dhlZoneFull}</span>
+                </div>
+                <div className="v4-match-rule">
+                  FedEx 旺季规则：{seasonalLabel} · DHL 需求费：{dhlDemandStatus}
+                </div>
+              </div>
+            </section>
+
+            <hr className="v4-divider" />
+
+            <section className="v4-section">
+              <h2>实际重量</h2>
+              <div className="v4-weight-box v4-input">
+                <input
+                  id="weightInput"
+                  aria-label="实际重量（公斤）"
+                  type="number"
+                  min="0.01"
+                  step="any"
+                  value={weightInput}
+                  onChange={(event) => {
+                    setWeightInput(event.target.value);
                     markQuoteChanged();
                   }}
-                >
-                  {preset}
-                </button>
-              ))}
-            </div>
-          </section>
-
-          <section className="input-section parameter-section">
-            <h2>计价参数</h2>
-            <div className="parameter-list">
-              <label className="parameter-field">
-                <span>汇率 USD/CNY</span>
-                <span className="compact-input">
-                  <input
-                    aria-label="汇率 USD/CNY"
-                    type="number"
-                    inputMode="decimal"
-                    step={0.1}
-                    value={exchangeInput}
-                    aria-invalid={!exchangeValid}
-                    aria-describedby={exchangeValid ? undefined : "exchange-error"}
-                    onChange={(event) => {
-                      setExchangeInput(event.target.value);
-                      markQuoteChanged();
-                    }}
-                  />
-                </span>
-              </label>
-              {!exchangeValid && <p id="exchange-error" className="quote-warning" role="alert">请输入大于 0 的有效汇率。</p>}
-              <label className="parameter-field">
-                <span>燃油附加费率</span>
-                <span className="compact-input with-suffix">
-                  <input
-                    aria-label="燃油附加费率百分比"
-                    type="number"
-                    min={0}
-                    step={0.25}
-                    value={fuelRateInput}
-                    aria-invalid={!fuelValid}
-                    onBlur={() => {
-                      if (fuelValid) {
-                        const formatted = (fuelRate * 100).toFixed(2);
-                        setFuelOverride(formatted === defaultFuelInput ? null : formatted);
-                      }
-                    }}
-                    onChange={(event) => {
-                      setFuelOverride(event.target.value);
-                      markQuoteChanged();
-                    }}
-                  />
-                  <span>%</span>
-                </span>
-              </label>
-              <label className="parameter-field">
-                <span>额外冗余</span>
-                <span className="compact-input with-suffix">
-                  <input
-                    aria-label="额外冗余百分比"
-                    type="number"
-                    min={0}
-                    step={1}
-                    value={redundancyInput}
-                    aria-invalid={!redundancyValid}
-                    onBlur={() => {
-                      if (redundancyValid) {
-                        setRedundancyInput(String(Number(redundancy.toFixed(2))));
-                      }
-                    }}
-                    onChange={(event) => {
-                      setRedundancyInput(event.target.value);
-                      markQuoteChanged();
-                    }}
-                  />
-                  <span>%</span>
-                </span>
-              </label>
-            </div>
-
-          </section>
-        </aside>
-
-        <section className="comparison-panel">
-          <div className="comparison-heading">
-            <h2>运费估算</h2>
-            <div>
-              {primaryResult.matchedCountry} · {Number.isFinite(weightKg) ? weightKg.toFixed(2) : "0.00"} kg · Zone {primaryResult.ipZone}
-            </div>
-          </div>
-          {seasonalEnd && seasonalEnd < asOfDate && (
-            <p className="quote-warning" role="status">旺季附加费已到期，待核实新版费率后恢复报价。</p>
-          )}
-          {fuelExpired && (
-            <p className="quote-warning" role="status">
-              {!activeFuel
-                ? "未找到已生效的燃油费率。"
-                : usingDefaultFuel ? "燃油费周期已过期，当前报价沿用上次费率。" : "燃油费周期已过期，请核对手动输入的费率。"}请在正式报价前核实。
-            </p>
-          )}
-          {weightKg > 68 && (
-            <p className="quote-warning" role="status">超过 68 kg，需单独复核。</p>
-          )}
-
-          <div className="comparison-grid">
-            {results.map((result) => (
-              <QuoteCard key={result.serviceType} result={result} />
-            ))}
-          </div>
-
-          <div className="comparison-details">
-            <FeeBreakdown results={results} fuelRate={fuelRate} markup={markup} />
-            <section className="calculation-method">
-              <h3>计算方式</h3>
-              <p>最终 USD = (基础运费 CNY + 旺季附加费 CNY) × (1 + 燃油附加费率) × (1 + 额外冗余) ÷ 汇率</p>
-              <p className="calculation-note">IP / IE 分区、查表重量及旺季规则由系统自动匹配。</p>
-              <dl className="calculation-data">
-                <div>
-                  <dt>旺季附加费</dt>
-                  <dd>{activeSeasonalDate}</dd>
-                </div>
-                <div>
-                  <dt>燃油周期</dt>
-                  <dd>{fuelPeriod}</dd>
-                </div>
-                <div>
-                  <dt>燃油构成</dt>
-                  <dd>{activeFuel ? `${percent(activeFuel.fedex_fuel_rate)} + ${(activeFuel.fuel_buffer_rate * 100).toFixed(0)}% = ${percent(activeFuel.default_fuel_rate)}` : "待核实"}</dd>
-                </div>
-              </dl>
+                  className="v4-weight-input tabular-nums"
+                />
+                <span className="v4-unit">kg</span>
+              </div>
+              <div className="v4-quick-weights">
+                {QUICK_WEIGHTS.map((preset) => {
+                  const active = Number.isFinite(weightKg) && Math.abs(weightKg - preset) < 0.0001;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      aria-pressed={active}
+                      className={active ? "v4-weight-pill active tabular-nums" : "v4-weight-pill tabular-nums"}
+                      onClick={() => {
+                        setWeightInput(String(preset));
+                        markQuoteChanged();
+                      }}
+                    >
+                      {preset}
+                    </button>
+                  );
+                })}
+              </div>
             </section>
+
+            <hr className="v4-divider" />
+
+            <section className="v4-section">
+              <h2>计价参数</h2>
+              <div className="v4-param-list">
+                <div className="v4-param-row">
+                  <label htmlFor="fxRate">汇率 USD/CNY</label>
+                  <div className="v4-param-field v4-input">
+                    <input
+                      id="fxRate"
+                      aria-label="汇率 USD/CNY"
+                      type="number"
+                      step="0.1"
+                      min="0.1"
+                      value={exchangeInput}
+                      onChange={(event) => {
+                        setExchangeInput(event.target.value);
+                        markQuoteChanged();
+                      }}
+                      className="v4-param-input tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div className="v4-param-row">
+                  <label htmlFor="fedexFuel">FedEx 燃油费率</label>
+                  <div className="v4-param-field v4-input">
+                    <input
+                      id="fedexFuel"
+                      type="number"
+                      step="0.25"
+                      min="0"
+                      value={fedexFuelInput}
+                      onChange={(event) => {
+                        setFedexFuelOverride(event.target.value);
+                        markQuoteChanged();
+                      }}
+                      className="v4-param-input tabular-nums"
+                    />
+                    <span className="v4-param-unit">%</span>
+                  </div>
+                </div>
+
+                <div className="v4-param-row">
+                  <label htmlFor="dhlFuel">DHL 燃油费率</label>
+                  <div className="v4-param-field v4-input">
+                    <input
+                      id="dhlFuel"
+                      type="number"
+                      step="0.25"
+                      min="0"
+                      value={dhlFuelInput}
+                      onChange={(event) => {
+                        setDhlFuelOverride(event.target.value);
+                        markQuoteChanged();
+                      }}
+                      className="v4-param-input tabular-nums"
+                    />
+                    <span className="v4-param-unit">%</span>
+                  </div>
+                </div>
+
+                <div className="v4-param-row">
+                  <label htmlFor="extraBuffer">额外冗余</label>
+                  <div className="v4-param-field v4-input">
+                    <input
+                      id="extraBuffer"
+                      type="number"
+                      step="1"
+                      min="0"
+                      value={redundancyInput}
+                      onChange={(event) => {
+                        setRedundancyInput(event.target.value);
+                        markQuoteChanged();
+                      }}
+                      className="v4-param-input tabular-nums"
+                    />
+                    <span className="v4-param-unit">%</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </aside>
+
+          {/* Right Quote Panel */}
+          <section className="v4-card v4-right-panel" aria-label="运费估算结果">
+            <div className="v4-panel-head">
+              <div className="v4-panel-title">
+                <h2>运费估算</h2>
+                <span className="v4-hint">点击卡片可复制报价</span>
+              </div>
+              <div className="v4-summary tabular-nums">
+                {matchedDisplayName || "待匹配"} · {Number.isFinite(weightKg) && weightKg > 0 ? weightKg.toFixed(2) : "—"} kg · {fedexZoneShort} / {dhlZoneShort}
+              </div>
+            </div>
+
+            {warnings.length > 0 && (
+              <p className="v4-warning" role="status">
+                {warnings.join(" ")}
+              </p>
+            )}
+
+            {/* 4-Column Quote Cards */}
+            <div className="v4-cards-shell">
+              <div className="v4-cards-grid">
+                {/* IP */}
+                <div
+                  role="button"
+                  tabIndex={estimates.Ip.usd === null ? -1 : 0}
+                  aria-disabled={estimates.Ip.usd === null}
+                  className="v4-quote-col"
+                  title="点击复制 FedEx IP 报价"
+                  onClick={() => void copyServiceQuote("Ip")}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      void copyServiceQuote("Ip");
+                    }
+                  }}
+                >
+                  <div className="v4-col-top">
+                    <span className="v4-stripe v4-ip-stripe" />
+                    {bestIp && <span className="v4-best-pill">当前最低</span>}
+                  </div>
+                  <div className="v4-col-service">
+                    <span className="v4-tag v4-ip-tag">IP</span>
+                    <span>FedEx 国际优先</span>
+                  </div>
+                  <div className="v4-price tabular-nums">
+                    <span className="v4-price-num">{fmtMoney(estimates.Ip.usd)}</span>
+                    <span className="v4-price-cur">USD</span>
+                  </div>
+                  <div className="v4-col-foot">
+                    <span className="v4-cny tabular-nums">
+                      {estimates.Ip.total === null ? "—" : `≈ CNY ${fmtMoney(estimates.Ip.total)}`}
+                    </span>
+                    <span className="v4-copy-hint v4-ip-color">复制</span>
+                  </div>
+                </div>
+
+                {/* IE */}
+                <div
+                  role="button"
+                  tabIndex={estimates.Ie.usd === null ? -1 : 0}
+                  aria-disabled={estimates.Ie.usd === null}
+                  className="v4-quote-col"
+                  title="点击复制 FedEx IE 报价"
+                  onClick={() => void copyServiceQuote("Ie")}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      void copyServiceQuote("Ie");
+                    }
+                  }}
+                >
+                  <div className="v4-col-top">
+                    <span className="v4-stripe v4-ie-stripe" />
+                    {bestIe && <span className="v4-best-pill">当前最低</span>}
+                  </div>
+                  <div className="v4-col-service">
+                    <span className="v4-tag v4-ie-tag">IE</span>
+                    <span>FedEx 国际经济</span>
+                  </div>
+                  <div className="v4-price tabular-nums">
+                    <span className="v4-price-num">{fmtMoney(estimates.Ie.usd)}</span>
+                    <span className="v4-price-cur">USD</span>
+                  </div>
+                  <div className="v4-col-foot">
+                    <span className="v4-cny tabular-nums">
+                      {estimates.Ie.total === null ? "—" : `≈ CNY ${fmtMoney(estimates.Ie.total)}`}
+                    </span>
+                    <span className="v4-copy-hint v4-ie-color">复制</span>
+                  </div>
+                </div>
+
+                {/* DHL */}
+                <div
+                  role="button"
+                  tabIndex={estimates.Dhl.usd === null ? -1 : 0}
+                  aria-disabled={estimates.Dhl.usd === null}
+                  className="v4-quote-col"
+                  title="点击复制 DHL 环球快递报价"
+                  onClick={() => void copyServiceQuote("Dhl")}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      void copyServiceQuote("Dhl");
+                    }
+                  }}
+                >
+                  <div className="v4-col-top">
+                    <span className="v4-stripe v4-dhl-stripe" />
+                    {bestDhl && <span className="v4-best-pill v4-best-dhl">当前最低</span>}
+                  </div>
+                  <div className="v4-col-service">
+                    <span className="v4-tag v4-dhl-tag">DHL</span>
+                    <span>环球快递</span>
+                  </div>
+                  <div className="v4-price tabular-nums">
+                    <span className="v4-price-num">{fmtMoney(estimates.Dhl.usd)}</span>
+                    <span className="v4-price-cur">USD</span>
+                  </div>
+                  <div className="v4-col-foot">
+                    <span className="v4-cny tabular-nums">
+                      {estimates.Dhl.total === null ? "—" : `≈ CNY ${fmtMoney(estimates.Dhl.total)}`}
+                    </span>
+                    <span className="v4-copy-hint v4-dhl-color">复制</span>
+                  </div>
+                </div>
+
+                {/* DHL Special */}
+                <div
+                  role="button"
+                  tabIndex={estimates.Special.usd === null ? -1 : 0}
+                  aria-disabled={estimates.Special.usd === null}
+                  data-eligible={String(specialEligible)}
+                  className="v4-quote-col v4-special-col"
+                  title="点击复制 DHL 重货特价参考"
+                  onClick={() => void copyServiceQuote("Special")}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      void copyServiceQuote("Special");
+                    }
+                  }}
+                >
+                  <div className="v4-col-top">
+                    <span className="v4-stripe v4-special-stripe" />
+                    <span className="v4-special-pill" data-eligible={String(specialEligible)}>
+                      {specialEligible ? "建议单独核实" : "未触发"}
+                    </span>
+                  </div>
+                  <div className="v4-col-service">
+                    <span className="v4-tag v4-special-tag">DHL</span>
+                    <span>重货特价</span>
+                  </div>
+                  <div className="v4-price tabular-nums">
+                    <span className="v4-price-num">{fmtMoney(estimates.Special.usd)}</span>
+                    <span className="v4-price-cur">USD</span>
+                  </div>
+                  <div className="v4-col-foot">
+                    <span className="v4-cny tabular-nums">
+                      {specialEligible
+                        ? estimates.Special.total === null
+                          ? "—"
+                          : `≈ CNY ${fmtMoney(estimates.Special.total)}`
+                        : dhlQuote.zone && dhlQuote.weight !== null
+                          ? "不符合特价条件"
+                          : "—"}
+                    </span>
+                    <span className="v4-copy-hint v4-special-color">复制</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* 4-Column Breakdown Table */}
+            <div className="v4-table-section">
+              <div className="v4-table-head">
+                <h3>费用明细</h3>
+                <span>单位：人民币 (CNY)</span>
+              </div>
+
+              <div className="v4-table-scroll" tabIndex={0} aria-label="费用明细">
+                <table className="v4-table tabular-nums">
+                  <thead>
+                    <tr>
+                      <th className="text-left">费用项目</th>
+                      <th className="text-right v4-ip-color">IP · CNY</th>
+                      <th className="text-right v4-ie-color">IE · CNY</th>
+                      <th className="text-right v4-dhl-color">DHL · CNY</th>
+                      <th className="text-right v4-special-color">DHL 特价 · CNY</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td className="v4-td-label">基础运费</td>
+                      <td className="text-right">
+                        <div className="v4-td-val">{fmtMoney(estimates.Ip.base)}</div>
+                        <div className="v4-td-sub">{estimates.Ip.baseNote}</div>
+                      </td>
+                      <td className="text-right">
+                        <div className="v4-td-val">{fmtMoney(estimates.Ie.base)}</div>
+                        <div className="v4-td-sub">{estimates.Ie.baseNote}</div>
+                      </td>
+                      <td className="text-right">
+                        <div className="v4-td-val">{fmtMoney(estimates.Dhl.base)}</div>
+                        <div className="v4-td-sub">{estimates.Dhl.baseNote}</div>
+                      </td>
+                      <td className="text-right">
+                        <div className="v4-td-val">{specialEligible ? fmtMoney(estimates.Special.base) : ""}</div>
+                        <div className="v4-td-sub">{specialEligible ? estimates.Special.baseNote : ""}</div>
+                      </td>
+                    </tr>
+
+                    <tr>
+                      <td className="v4-td-label">
+                        燃油附加费
+                        <span className="v4-inline-note">
+                          FedEx {fedexFuelLabel} · DHL {dhlFuelLabel}
+                        </span>
+                      </td>
+                      <td className="text-right v4-td-val">{fmtMoney(estimates.Ip.fuel)}</td>
+                      <td className="text-right v4-td-val">{fmtMoney(estimates.Ie.fuel)}</td>
+                      <td className="text-right v4-td-val">{fmtMoney(estimates.Dhl.fuel)}</td>
+                      <td className="text-right v4-td-val">{specialEligible ? fmtMoney(estimates.Special.fuel) : ""}</td>
+                    </tr>
+
+                    <tr>
+                      <td className="v4-td-label">旺季 / 需求附加费</td>
+                      <td className="text-right v4-td-val">{fmtMoney(estimates.Ip.demand)}</td>
+                      <td className="text-right v4-td-val">{fmtMoney(estimates.Ie.demand)}</td>
+                      <td className="text-right">
+                        <span className="v4-td-val">
+                          {estimates.Dhl.demand === 0 ? "0.00" : fmtMoney(estimates.Dhl.demand)}
+                        </span>
+                        {dhlQuote.base !== null && (
+                          <span className="v4-peak-pill" data-state={dhlFreeDemand ? "free" : "review"}>
+                            {dhlFreeDemand ? "免费" : "待核"}
+                          </span>
+                        )}
+                      </td>
+                      <td className="text-right">
+                        {specialEligible && (
+                          <>
+                            <span className="v4-td-val">
+                              {estimates.Special.demand === 0 ? "0.00" : fmtMoney(estimates.Special.demand)}
+                            </span>
+                            <span className="v4-peak-pill" data-state={dhlFreeDemand ? "free" : "review"}>
+                              {dhlFreeDemand ? "免费" : "待核"}
+                            </span>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+
+                    <tr>
+                      <td className="v4-td-label">
+                        额外冗余
+                        <span className="v4-inline-note">
+                          {Number.isFinite(redundancyRate) ? `${redundancyInput}%` : "待核"}
+                        </span>
+                      </td>
+                      <td className="text-right v4-td-val">{fmtMoney(estimates.Ip.buffer)}</td>
+                      <td className="text-right v4-td-val">{fmtMoney(estimates.Ie.buffer)}</td>
+                      <td className="text-right v4-td-val">{fmtMoney(estimates.Dhl.buffer)}</td>
+                      <td className="text-right v4-td-val">{specialEligible ? fmtMoney(estimates.Special.buffer) : ""}</td>
+                    </tr>
+
+                    <tr className="v4-total-row">
+                      <td className="v4-total-label">预计总计</td>
+                      <td className="text-right v4-total-val v4-ip-color">{fmtMoney(estimates.Ip.total)}</td>
+                      <td className="text-right v4-total-val v4-ie-color">{fmtMoney(estimates.Ie.total)}</td>
+                      <td className="text-right v4-total-val v4-dhl-color">{fmtMoney(estimates.Dhl.total)}</td>
+                      <td className="text-right v4-total-val v4-special-color">
+                        {specialEligible ? fmtMoney(estimates.Special.total) : ""}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Bottom 2-Column Formula & Reference Strip */}
+            <div className="v4-meta-strip">
+              <div className="v4-meta-formula">
+                <h3>计算方式</h3>
+                <p>最终 USD =（基础运费 + 旺季 / 需求附加费）×（1 + 燃油费率）×（1 + 额外冗余）÷ 汇率。</p>
+                <p>燃油费率按承运商各自公布的当期费率加 3 个百分点，全渠道共用额外冗余与汇率。</p>
+                <p className="v4-meta-sub">
+                  FedEx ≤ 20.5kg 按 0.5kg 进位，超 20.5kg 按整公斤；DHL ≤ 30kg 按 0.5kg 进位，超 30kg 按整公斤。
+                </p>
+              </div>
+
+              <div className="v4-meta-periods">
+                <h3>费率参考周期</h3>
+                <dl className="tabular-nums">
+                  <div>
+                    <dt>FedEx 协议价</dt>
+                    <dd>{config.ip_rate_effective_date}</dd>
+                  </div>
+                  <div>
+                    <dt>FedEx 燃油周期</dt>
+                    <dd>{activeFedexFuel?.fuel_effective_label ?? "待核"}</dd>
+                  </div>
+                  <div>
+                    <dt>FedEx 旺季参考</dt>
+                    <dd>{activeSeasonalDate}</dd>
+                  </div>
+                  <div>
+                    <dt>DHL 燃油周期</dt>
+                    <dd>{activeDhlFuel ? `${activeDhlFuel.start} 至 ${activeDhlFuel.end}` : "待核"}</dd>
+                  </div>
+                  <div>
+                    <dt>DHL 需求参考</dt>
+                    <dd>{dhlFreeDemand ? `${dhlDemandStatus}，预计至 ${dhlTariff.demandFreeUntil}` : dhlDemandStatus}</dd>
+                  </div>
+                </dl>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        {/* Footer */}
+        <footer className="v4-footer">
+          <p>
+            本工具仅用于内部运费快速预估，不作为最终结算依据；FedEx 超 68kg、DHL 单件超 25kg 或最长边超 100cm、偏远地区、电池件及税费需单独复核。
+          </p>
+          <div className="v4-usage-stats tabular-nums">
+            {stats.status === "OK"
+              ? `访问人数 ${stats.visitors} · 打开次数 ${stats.visits} · 试算次数 ${stats.quotes}`
+              : "统计未启用"}
           </div>
-        </section>
-      </section>
+        </footer>
+      </div>
 
-      <footer className="page-footer">
-        <p className="disclaimer">
-          本工具仅用于内部运费快速预估，计算结果不作为最终结算依据；超过 68kg、偏远地区、特殊处理、税费及其他特殊案例需单独复核，实际费用以 FedEx
-          账单和公司正式报价流程为准。
-        </p>
-        <div className="usage-stats">
-          {stats.status === "OK" ? (
-            <>访问人数 {stats.visitors} · 打开次数 {stats.visits} · 试算次数 {stats.quotes}</>
-          ) : (
-            <>统计未启用</>
-          )}
-        </div>
-      </footer>
+      {/* Copy Toast */}
+      <div role="status" className={toastVisible ? "v4-toast show" : "v4-toast"}>
+        {toastMsg || "✓ 已复制 · 粘贴即可使用"}
+      </div>
     </main>
-  );
-}
-
-function QuoteCard({ result }: { result: QuoteResult }) {
-  return (
-    <article className={`quote-summary ${result.serviceType.toLowerCase()}`}>
-      <div className="service-identity">
-        <span>{result.serviceType}</span>
-        <strong>{result.serviceType === "IP" ? "国际优先" : "国际经济"}</strong>
-      </div>
-      <div className="quote-usd">
-        {result.finalUsd === null ? "待复核" : (
-          <>
-            <span>{money(result.finalUsd)}</span>{" "}
-            <span className="quote-usd-unit">USD</span>
-          </>
-        )}
-      </div>
-      <div className="quote-cny">≈ CNY {money(result.finalCny)}</div>
-      {result.status === "Need Review" && result.finalCny === null && (
-        <p className="quote-warning">{result.baseFreightNote}</p>
-      )}
-    </article>
-  );
-}
-
-function FeeBreakdown({ results, fuelRate, markup }: { results: QuoteResult[]; fuelRate: number; markup: number }) {
-  const [ip, ie] = results;
-  const markupValid = Number.isFinite(markup) && markup >= 1;
-  const ipRedundancy =
-    !markupValid || ip.baseCny === null || ip.demandSurchargeCny === null || ip.fuelCny === null
-      ? null
-      : (ip.baseCny + ip.demandSurchargeCny + ip.fuelCny) * (markup - 1);
-  const ieRedundancy =
-    !markupValid || ie.baseCny === null || ie.demandSurchargeCny === null || ie.fuelCny === null
-      ? null
-      : (ie.baseCny + ie.demandSurchargeCny + ie.fuelCny) * (markup - 1);
-  const redundancyLabel = markupValid ? `额外冗余 ${Number(((markup - 1) * 100).toFixed(2))}%` : "额外冗余 —";
-  const fuelLabel = Number.isFinite(fuelRate) && fuelRate >= 0 ? `燃油附加费 ${percent(fuelRate)}` : "燃油附加费 —";
-  const rows = [
-    { label: "基础运费", ipValue: ip.baseCny, ieValue: ie.baseCny, ipNote: ip.baseFreightNote, ieNote: ie.baseFreightNote },
-    { label: fuelLabel, ipValue: ip.fuelCny, ieValue: ie.fuelCny },
-    { label: "旺季附加费", ipValue: ip.demandSurchargeCny, ieValue: ie.demandSurchargeCny },
-    { label: redundancyLabel, ipValue: ipRedundancy, ieValue: ieRedundancy },
-    { label: "预计总计", ipValue: ip.finalCny, ieValue: ie.finalCny }
-  ] as const;
-
-  return (
-    <section className="fee-breakdown">
-      <div className="fee-table-head">
-        <span>费用明细</span>
-        <span className="ip-text">IP · CNY</span>
-        <span className="ie-text">IE · CNY</span>
-      </div>
-      {rows.map((row, index) => (
-        <div className={index === rows.length - 1 ? "fee-row total" : "fee-row"} key={row.label}>
-          <span>{row.label}</span>
-          <span className="ip-value">
-            {money(row.ipValue)}
-            {"ipNote" in row && <small>{row.ipNote}</small>}
-          </span>
-          <span className="ie-value">
-            {money(row.ieValue)}
-            {"ieNote" in row && <small>{row.ieNote}</small>}
-          </span>
-        </div>
-      ))}
-    </section>
-  );
-}
-
-function AuditRow({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="audit-row">
-      <span>{label}</span>
-      <strong>{value}</strong>
-    </div>
   );
 }

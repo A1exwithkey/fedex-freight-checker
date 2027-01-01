@@ -3,6 +3,7 @@ export type AliasRow = {
   alias_normalized: string;
   canonical_country_region: string;
   ip_zone: string;
+  ie_zone?: string | null;
   match_note: string;
   demand_region_cn: string;
   demand_region_code: string;

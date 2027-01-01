@@ -126,8 +126,30 @@ def verify_schedules(config, demand, site_html, day):
     return checks
 
 
+def verify_dhl_fuel(dhl_fuel, site_html, day):
+    weeks = dhl_fuel.get("weeks") or []
+    buffer_rate = float(dhl_fuel.get("fuel_buffer_rate", 0.03))
+    deployed = deployed_versions(site_html, "dhl-fuel")
+    checks = []
+    for offset in (0, 7):
+        target = (day + timedelta(days=offset)).isoformat()
+        row = next((w for w in weeks if w["start"] <= target <= w["end"]), None)
+        if not row:
+            if offset == 0:
+                checks.append(CheckResult("dhl_fuel_day_plus_0", False, "Missing Beijing week"))
+            continue
+        stamp = ":".join([
+            row["start"],
+            row["end"],
+            config_percent(row["rate"]),
+            config_percent(float(row["rate"]) + buffer_rate),
+        ])
+        checks.append(CheckResult(f"dhl_fuel_day_plus_{offset}", stamp in deployed, stamp))
+    return checks
+
+
 def schedule_health(checks):
-    upcoming_names = {"fuel_day_plus_7", "deployed_demand_next"}
+    upcoming_names = {"fuel_day_plus_7", "deployed_demand_next", "dhl_fuel_day_plus_7"}
     current_checks = [item for item in checks if item.name not in upcoming_names]
     upcoming_checks = [item for item in checks if item.name in upcoming_names]
     return (
@@ -162,6 +184,10 @@ def main() -> int:
 
     config = fetch_json(GITHUB_CONFIG_URL)
     demand = json.loads(fetch_text(GITHUB_CONFIG_URL.replace("rate_config", "demand_schedule")))
+    try:
+        dhl_fuel = fetch_json(GITHUB_CONFIG_URL.replace("rate_config", "dhl_fuel_schedule"))
+    except (ValueError, OSError, RuntimeError):
+        dhl_fuel = None
     site_html = fetch_text(SITE_URL)
     try:
         exchange = fetch_json(EXCHANGE_URL)
@@ -174,6 +200,8 @@ def main() -> int:
     today = day.isoformat()
     fuel_ref, fuel_ref_source, worker = load_official_fuel_reference(config, day)
     deployed_checks = verify_schedules(config, demand, site_html, day)
+    if dhl_fuel is not None:
+        deployed_checks.extend(verify_dhl_fuel(dhl_fuel, site_html, day))
     results.extend(deployed_checks)
     deployed_status, upcoming_status = schedule_health(deployed_checks)
     current = CALENDAR["published_week"](config, day) or {}
@@ -226,7 +254,7 @@ def main() -> int:
     )
 
     # Basic sanity check that the app shell is the expected product.
-    title_matches = re.findall(r"FedEx 运费核价助手", site_html)
+    title_matches = re.findall(r"运费核价助手", site_html)
     results.append(
         CheckResult(
             "site_identity",

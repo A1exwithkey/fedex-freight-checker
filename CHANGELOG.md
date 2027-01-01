@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## v4.0 - 2027-01-01
+
+- 生产网页升级至 UI v4.0：同屏 4 栏对比 FedEx 国际优先 (IP)、FedEx 国际经济 (IE)、DHL 环球快递与 DHL 重货特价；左右双栏等高，右上角沿用向下展开式「数据参考」与「更新说明」，默认重量设为 `1 kg`。
+- 接入 FedEx 2027-01-04 协议价（27 分区，原生支持 IP/IE 独立分区与缺区复核）与官方 2026-12-28 需求附加费版本。
+- 接入 DHL 2027-01-01 中国出口协议价与美欧重货特价（≥20.1 kg，卡片标注「建议单独核实」，不触发时明细列留空），统一两家总价公式（各自燃油官价 + 3%，共用默认 10% 额外冗余与 6.5 汇率）。
+- `scripts/dhl_fuel_watch.py` 新增 `--sync` 滚动 4 周缓存并接入 `.github/workflows/fuel-watchdog.yml`，与 FedEx 燃油共用 GitHub Actions 提前预存与自动发布机制；`scripts/08_health_check.py` 同步纳入 DHL 燃油版本校验。
+
 ## 2026-12-23 Worker 与 GitHub 统一 EIA XLS 兜底
 
 - Cloudflare Worker（`cloudflare/fuel-surcharge-worker/src/index.mjs`）新增零依赖 OLE2/BIFF8 `.xls` 解析与官方周度 XLS 回退，并已完成线上部署；实测 `www.eia.gov` 会对 Cloudflare Workers 出口统一返回 HTTP 403（HTML 与 XLS 均受限），而 GitHub Actions 运行器可直接读取官方 XLS。

@@ -14,3 +14,6 @@ vercel_app/design_options/
 vercel_app/design_review_snapshot.html
 *.tsbuildinfo
 data_raw/需求附加费-*.pdf
+
+# Local source contracts, normalized rates and review exports
+/private_rates/

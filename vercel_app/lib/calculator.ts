@@ -34,8 +34,11 @@ export function lookupCountry(countryInput: string, aliases: AliasRow[]): AliasR
   if (declaredDefault) return declaredDefault;
 
   const first = matches[0];
-  return first && matches.every((row) => row.ip_zone === first.ip_zone &&
-    row.canonical_country_region === first.canonical_country_region) ? first : null;
+  return first && matches.every((row) =>
+    row.ip_zone === first.ip_zone &&
+    (row.ie_zone ?? row.ip_zone) === (first.ie_zone ?? first.ip_zone) &&
+    row.canonical_country_region === first.canonical_country_region
+  ) ? first : null;
 }
 
 function numeric(value: number | string | null | undefined): number | null {
@@ -155,7 +158,9 @@ export function calculateQuote(data: FedExData, input: QuoteInput): QuoteResult 
   const seasonal = seasonalRateFor(country, input.serviceType, asOfDate);
   const demandRate = numeric(seasonal.rate);
   const demandMinimum = numeric(seasonal.minimum);
-  const ipZone = String(country.ip_zone);
+  const ipZone = input.serviceType === "IE" && "ie_zone" in country
+    ? String(country.ie_zone ?? "Need Review")
+    : String(country.ip_zone);
   const matchedCountry = String(country.canonical_country_region);
   const demandRegion =
     country.demand_review_status === "OK" ? String(seasonal.region) : "Need Review";

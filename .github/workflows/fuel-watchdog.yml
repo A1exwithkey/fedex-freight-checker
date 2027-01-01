@@ -1,4 +1,4 @@
-name: FedEx fuel watchdog
+name: FedEx & DHL fuel watchdog
 
 on:
   schedule:
@@ -44,7 +44,7 @@ jobs:
       - name: Install EIA workbook reader
         run: python3 -m pip install xlrd==2.0.2
 
-      - name: Check fuel and sync config
+      - name: Check FedEx fuel and sync config
         env:
           TRIGGER_SCHEDULE: ${{ github.event.schedule }}
         run: |
@@ -57,26 +57,24 @@ jobs:
             python3 scripts/09_sync_fuel_config_from_worker.py
           fi
 
-      - name: Show diff
-        run: git diff -- vercel_app/data/rate_config.json
+      - name: Check DHL fuel and sync schedule
+        run: python3 scripts/dhl_fuel_watch.py --sync
 
-      - name: Commit fuel config if changed
+      - name: Show diff
+        run: git diff -- vercel_app/data/rate_config.json vercel_app/data/dhl_fuel_schedule.json
+
+      - name: Commit fuel configs if changed
         run: |
-          if git diff --quiet -- vercel_app/data/rate_config.json; then
+          if git diff --quiet -- vercel_app/data/rate_config.json vercel_app/data/dhl_fuel_schedule.json; then
             echo "No fuel config change."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add vercel_app/data/rate_config.json
-          fuel_week="$(python3 - <<'PY'
-          import json
-          print(json.load(open('vercel_app/data/rate_config.json'))['fuel_effective_label'])
-          PY
-          )"
+          git add vercel_app/data/rate_config.json vercel_app/data/dhl_fuel_schedule.json
           if [ "$PREPARE_NEXT" = true ]; then
-            git commit -m "Stage next FedEx fuel surcharge week"
+            git commit -m "Stage next FedEx/DHL fuel surcharge week"
           else
-            git commit -m "Update FedEx fuel surcharge ${fuel_week}"
+            git commit -m "Update FedEx/DHL fuel surcharge schedules"
           fi
           git push

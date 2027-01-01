@@ -1,13 +1,13 @@
 # fedex-freight-checker / 运费核价助手
 
-当前网页界面版本：UI v3.4。费率日期以页面「数据参考」和配置文件为准。
+当前网页界面版本：UI v4.0。费率日期以页面「数据参考」和配置文件为准。
 
-这是一个内部 FedEx 运费快速预估工具。当前生产主线是 Vercel / Next.js 网页版；Excel 和 Streamlit 版本保留为历史验证资产，不再作为线上入口。
+这是一个内部 FedEx + DHL 国际出口运费快速预估工具。当前生产主线是 Vercel / Next.js 网页版；Excel 和 Streamlit 版本保留为历史验证资产，不再作为线上入口。
 
 ## 当前状态
 
-- 版本：UI v3.4。燃油配置的适用周见 `vercel_app/data/rate_config.json`，生产版本以 Vercel 部署记录为准。
-- 旺季附加费：2026-09-21 起使用 `vercel_app/data/demand_schedule.json`，此前保留 09-02 规则。报价按北京时间选择版本，已打开页面每分钟及切回前台时复查本地日期。
+- 版本：UI v4.0（2027-01-01）。FedEx 与 DHL 燃油适用周分别见 `vercel_app/data/rate_config.json` 与 `vercel_app/data/dhl_fuel_schedule.json`，生产版本以 Vercel 部署记录为准。
+- 协议价与需求附加费：FedEx 协议价已更新至 `2027-01-04`，旺季附加费已更新至 `2026-12-28`（`vercel_app/data/demand_schedule.json`）；DHL 协议价为 `2027-01-01`（`vercel_app/data/dhl_rates.json`，合同需求费免费期预计至 `2027-02-05`）。报价按北京时间自动选择生效周，已打开页面每分钟及切回前台时复查本地日期。
 - 是否在用：在用，本机 `PROJECT_INVENTORY.md` 真值表标记为当前线上主线；本地旧仓库 `fedex-freight-checker` 已归档。
 - 入口：主网址 <https://microsensor-fedex.vercel.app/>、备用网址 <https://vercelapp-brown-mu.vercel.app/>。统计可用性取决于部署的 Supabase 环境配置。
 - 上下游：上游为 `data_raw/` FedEx 协议价 / 旺季附加费 / 燃油表 PDF 与 EIA USGC 周价格（经 Cloudflare Worker 读取）；运行时数据为 `vercel_app/data/*.json`；下游为 Vercel 部署（GitHub push 自动触发）和 Supabase 使用统计。
@@ -22,14 +22,11 @@
 
 包含：
 
-- 中国 FedEx 国际出口
-- FedEx IP 和 IE
-- 包裹价格
-- 0.5kg-20.5kg 固定费率
-- 超过 20.5kg 按整公斤向上取整，再查档并按公斤计费
-- 旺季附加费使用查表重量，仍应用每票最低收费
-- 燃油附加费
-- CNY/USD 汇率
+- 中国 FedEx 国际出口（IP / IE 包裹，0.5–20.5kg 固定档，>20.5kg 整公斤按公斤计费）
+- 中国 DHL 环球快递出口包裹（0.5–30kg 固定档，>30kg 整公斤按公斤计费）与美欧重货特价参考（≥20.1kg，建议单独核实）
+- FedEx 旺季附加费（按查表重量与最低收费）与 DHL 合同需求附加费（免费期内计 0，过期提示复核）
+- 两家各自燃油附加费（官方周费率 + 3%）与全渠道共用额外冗余（默认 10%）
+- CNY/USD 汇率（默认 6.5，支持手动调整）
 
 不包含：
 
@@ -128,17 +125,20 @@ Final USD = (Base Freight CNY + Seasonal Surcharge CNY) × (1 + Fuel Rate) × (1
 
 ## 数据和版本
 
-- 网页版本：UI v3.4（2026-12-07）。费率配置版本日期见 `rate_config.json` 的 `web_version`。
-- IP / IE 协议价：2026-01-05
-- 旺季附加费：按日期从公告版本表取 IP/IE 单价及最低收费；协议表仍负责目的地和分区。
-- 燃油冗余：官网燃油费 + 3%
-- 燃油周期和费率见 `vercel_app/data/rate_config.json`。过期时页面提示复核，保留上次费率供估算。
+- 网页版本：UI v4.0（2027-01-01）。费率配置版本日期见 `rate_config.json` 的 `web_version`。
+- FedEx IP / IE 协议价：2027-01-04；DHL 环球快递协议价：2027-01-01。
+- 旺季 / 需求附加费：FedEx 按日期从公告版本表取 IP/IE 单价及最低收费；DHL 合同免费期预计至 2027-02-05，到期后页面提示复核。
+- 燃油冗余：FedEx 与 DHL 各自官方周燃油费 + 3%；全渠道共用额外冗余 10%。
+- 燃油周期和费率分别见 `vercel_app/data/rate_config.json` 与 `vercel_app/data/dhl_fuel_schedule.json`（均由 GitHub Actions `fuel-watchdog.yml` 提前预存近 4 周）。过期时页面提示复核。
 - 汇率：默认 1 USD = 6.5 CNY。手动输入即时改变 USD 报价，CNY 明细保持原计算结果。刷新恢复默认值。ECB 接口用于独立参考与运维诊断。
 
 网页运行数据：
 
 - `vercel_app/data/fedex_ip_ie_data.json`
+- `vercel_app/data/demand_schedule.json`
 - `vercel_app/data/rate_config.json`
+- `vercel_app/data/dhl_rates.json`
+- `vercel_app/data/dhl_fuel_schedule.json`
 
 历史加工数据：
 
