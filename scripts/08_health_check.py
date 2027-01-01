@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check production health for the FedEx freight checker.
+"""Check production health for the FedEx & DHL freight checker.
 
 This script uses only public endpoints. It does not read secrets.
 """
@@ -12,7 +12,7 @@ import runpy
 import subprocess
 import sys
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -20,11 +20,11 @@ from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 
-WORKER_URL = "https://fedex-fuel-surcharge-checker.a1exwithkey.workers.dev/fuel-current"
-GITHUB_CONFIG_URL = (
+GITHUB_DATA_BASE = (
     "https://raw.githubusercontent.com/A1exwithkey/"
-    "fedex-freight-checker/main/vercel_app/data/rate_config.json"
+    "fedex-freight-checker/main/vercel_app/data"
 )
+GITHUB_CONFIG_URL = f"{GITHUB_DATA_BASE}/rate_config.json"
 SITE_URL = "https://microsensor-fedex.vercel.app/"
 EXCHANGE_URL = "https://microsensor-fedex.vercel.app/api/exchange-rate"
 CALENDAR = runpy.run_path(str(Path(__file__).with_name("09_sync_fuel_config_from_worker.py")))
@@ -88,7 +88,7 @@ def deployed_versions(html: str, name: str) -> set[str]:
     return set(match[1].split("|")) if match else set()
 
 
-def fuel_table_notice(config):
+def fuel_table_notice(config: dict[str, Any]) -> str:
     try:
         html = fetch_text("https://www.fedex.com/en-cn/shipping/surcharges.html")
     except (OSError, RuntimeError):
@@ -98,26 +98,33 @@ def fuel_table_notice(config):
         return "REVIEW_NEW_TABLE"
     if links:
         return "KNOWN_LINK"
-    return "NO_TABLE_LINK" if "js-fuelsurcharge-config" in html else "UNAVAILABLE"
+    return "LINK_UNVERIFIED"
 
 
-def verify_schedules(config, demand, site_html, day):
+def verify_schedules(config: dict[str, Any], demand: list[dict[str, Any]], site_html: str, day: date) -> list[CheckResult]:
     CALENDAR["validate_fuel_schedule"](config)
     fuel_versions = deployed_versions(site_html, "fuel")
-    checks = []
+    checks: list[CheckResult] = []
     for offset in (0, 7):
         row = CALENDAR["published_week"](config, day + timedelta(days=offset))
         if not row:
             if offset == 0 or day.weekday() == 6:
                 checks.append(CheckResult(f"fuel_day_plus_{offset}", False, "Missing Beijing week"))
             continue
-        stamp = ":".join([row["start_date"], row["end_date"], config_percent(row["fedex_fuel_rate"]),
-                          config_percent(row["default_fuel_rate"])])
+        stamp = ":".join([
+            row["start_date"],
+            row["end_date"],
+            config_percent(row["fedex_fuel_rate"]),
+            config_percent(row["default_fuel_rate"]),
+        ])
         checks.append(CheckResult(f"fuel_day_plus_{offset}", stamp in fuel_versions, stamp))
     versions = deployed_versions(site_html, "demand")
     active = next((row for row in reversed(demand) if row["start"] <= str(day)), None)
-    checks.append(CheckResult("current_demand", bool(active and (not active["end"] or active["end"] >= str(day))),
-                              active["start"] if active else "missing"))
+    checks.append(CheckResult(
+        "current_demand",
+        bool(active and (not active["end"] or active["end"] >= str(day))),
+        active["start"] if active else "missing",
+    ))
     for row in demand:
         if row == active or row["start"] > str(day):
             stamp = ":".join([row["start"], row["end"] or "", row["sha256"]])
@@ -126,17 +133,17 @@ def verify_schedules(config, demand, site_html, day):
     return checks
 
 
-def verify_dhl_fuel(dhl_fuel, site_html, day):
+def verify_dhl_fuel(dhl_fuel: dict[str, Any], site_html: str, day: date) -> list[CheckResult]:
     weeks = dhl_fuel.get("weeks") or []
     buffer_rate = float(dhl_fuel.get("fuel_buffer_rate", 0.03))
     deployed = deployed_versions(site_html, "dhl-fuel")
-    checks = []
+    checks: list[CheckResult] = []
     for offset in (0, 7):
         target = (day + timedelta(days=offset)).isoformat()
         row = next((w for w in weeks if w["start"] <= target <= w["end"]), None)
         if not row:
-            if offset == 0:
-                checks.append(CheckResult("dhl_fuel_day_plus_0", False, "Missing Beijing week"))
+            if offset == 0 or day.weekday() == 6:
+                checks.append(CheckResult(f"dhl_fuel_day_plus_{offset}", False, "Missing Beijing week"))
             continue
         stamp = ":".join([
             row["start"],
@@ -148,8 +155,24 @@ def verify_dhl_fuel(dhl_fuel, site_html, day):
     return checks
 
 
-def schedule_health(checks):
-    upcoming_names = {"fuel_day_plus_7", "deployed_demand_next", "dhl_fuel_day_plus_7"}
+def verify_dhl_demand_free(dhl_rates: dict[str, Any], day: date) -> tuple[str, CheckResult]:
+    until_str = dhl_rates.get("demandFreeUntil")
+    if not isinstance(until_str, str):
+        return "UNKNOWN", CheckResult("dhl_demand_free_window", False, "Missing demandFreeUntil")
+    until = date.fromisoformat(until_str)
+    days_left = (until - day).days
+    if days_left > 7:
+        return "OK", CheckResult("dhl_demand_free_window", True, f"free_until={until_str}, days_left={days_left}")
+    if days_left >= 0:
+        return (
+            "EXPIRING_SOON",
+            CheckResult("dhl_demand_free_upcoming", False, f"free_until={until_str}, days_left={days_left}"),
+        )
+    return "EXPIRED", CheckResult("dhl_demand_free_window", False, f"expired_since={until_str}")
+
+
+def schedule_health(checks: list[CheckResult]) -> tuple[str, str]:
+    upcoming_names = {"fuel_day_plus_7", "deployed_demand_next", "dhl_fuel_day_plus_7", "dhl_demand_free_upcoming"}
     current_checks = [item for item in checks if item.name not in upcoming_names]
     upcoming_checks = [item for item in checks if item.name in upcoming_names]
     return (
@@ -160,13 +183,7 @@ def schedule_health(checks):
     )
 
 
-def load_official_fuel_reference(config, day):
-    try:
-        worker = fetch_json(WORKER_URL)
-    except (ValueError, OSError, RuntimeError):
-        worker = {"status": "UNAVAILABLE"}
-    if worker.get("status") == "OK":
-        return worker, "worker", worker
+def load_official_fuel_reference(config: dict[str, Any], day: date) -> tuple[dict[str, Any], str]:
     try:
         source = runpy.run_path(str(Path(__file__).with_name("06_check_fedex_fuel_official_sources.py")))
         direct = source["build_payload"](
@@ -174,20 +191,27 @@ def load_official_fuel_reference(config, day):
             as_of=day,
             fetch_html=CALENDAR["fetch_text"],
         )
-        return direct, "direct_eia_fallback", worker
+        return direct, "direct_eia"
     except (ValueError, OSError, RuntimeError, ImportError) as error:
-        return {"status": "UNAVAILABLE", "note": str(error)}, "unavailable", worker
+        return {"status": "UNAVAILABLE", "note": str(error)}, "unavailable"
+
+
+def load_official_dhl_fuel() -> tuple[list[dict[str, Any]] | None, str]:
+    try:
+        dhl_mod = runpy.run_path(str(Path(__file__).with_name("dhl_fuel_watch.py")))
+        weeks = dhl_mod["parse_schedule"](dhl_mod["fetch_html"]())
+        return weeks, "OK"
+    except (ValueError, OSError, RuntimeError) as error:
+        return None, str(error)
 
 
 def main() -> int:
     results: list[CheckResult] = []
 
     config = fetch_json(GITHUB_CONFIG_URL)
-    demand = json.loads(fetch_text(GITHUB_CONFIG_URL.replace("rate_config", "demand_schedule")))
-    try:
-        dhl_fuel = fetch_json(GITHUB_CONFIG_URL.replace("rate_config", "dhl_fuel_schedule"))
-    except (ValueError, OSError, RuntimeError):
-        dhl_fuel = None
+    demand = json.loads(fetch_text(f"{GITHUB_DATA_BASE}/demand_schedule.json"))
+    dhl_fuel = fetch_json(f"{GITHUB_DATA_BASE}/dhl_fuel_schedule.json")
+    dhl_rates = fetch_json(f"{GITHUB_DATA_BASE}/dhl_rates.json")
     site_html = fetch_text(SITE_URL)
     try:
         exchange = fetch_json(EXCHANGE_URL)
@@ -198,12 +222,14 @@ def main() -> int:
 
     day = datetime.now(ZoneInfo("Asia/Shanghai")).date()
     today = day.isoformat()
-    fuel_ref, fuel_ref_source, worker = load_official_fuel_reference(config, day)
+    fuel_ref, fuel_ref_source = load_official_fuel_reference(config, day)
     deployed_checks = verify_schedules(config, demand, site_html, day)
-    if dhl_fuel is not None:
-        deployed_checks.extend(verify_dhl_fuel(dhl_fuel, site_html, day))
+    deployed_checks.extend(verify_dhl_fuel(dhl_fuel, site_html, day))
+    dhl_demand_free_status, dhl_free_check = verify_dhl_demand_free(dhl_rates, day)
+    deployed_checks.append(dhl_free_check)
     results.extend(deployed_checks)
     deployed_status, upcoming_status = schedule_health(deployed_checks)
+
     current = CALENDAR["published_week"](config, day) or {}
     config_week = current.get("label")
     config_fedex = current.get("fedex_fuel_rate")
@@ -214,10 +240,9 @@ def main() -> int:
         CheckResult(
             "official_fuel_source",
             ref_ok,
-            f"source={fuel_ref_source}, status={fuel_ref.get('status')}, worker_status={worker.get('status')}",
+            f"source={fuel_ref_source}, status={fuel_ref.get('status')}",
         )
     )
-    # A failed source has no observation to compare against deployed rates.
     if ref_ok:
         ref_period = fuel_ref.get("fedex_apply_week") or {}
         ref_week = ref_period.get("label")
@@ -229,7 +254,7 @@ def main() -> int:
             f"beijing_date={today}, ref_week={ref_week}",
         ))
         results.append(CheckResult(
-            "worker_vs_github_config",
+            "official_vs_github_fedex_fuel",
             ref_week == config_week
             and percent(ref_fedex) == config_percent(config_fedex)
             and percent(ref_tool) == config_percent(config_tool),
@@ -238,9 +263,27 @@ def main() -> int:
                 f"github={config_week}, {config_percent(config_fedex)} => {config_percent(config_tool)}"
             ),
         ))
-        results.append(CheckResult("worker_table_version",
-                                   fuel_ref.get("sources", {}).get("fedex_fuel_table") == config["fuel_table_url"],
-                                   "Official fuel reference and configured APAC table URL must agree"))
+        results.append(CheckResult(
+            "fedex_table_version",
+            fuel_ref.get("sources", {}).get("fedex_fuel_table") == config["fuel_table_url"],
+            "Official fuel reference and configured APAC table URL must agree",
+        ))
+
+    official_dhl_weeks, dhl_official_status = load_official_dhl_fuel()
+    results.append(CheckResult(
+        "official_dhl_fuel_source",
+        bool(official_dhl_weeks),
+        dhl_official_status if official_dhl_weeks else f"error={dhl_official_status}",
+    ))
+    if official_dhl_weeks:
+        official_dhl_cur = next((w for w in official_dhl_weeks if w["start"] <= today <= w["end"]), None)
+        github_dhl_cur = next((w for w in (dhl_fuel.get("weeks") or []) if w["start"] <= today <= w["end"]), None)
+        results.append(CheckResult(
+            "official_vs_github_dhl_fuel",
+            bool(official_dhl_cur and github_dhl_cur and official_dhl_cur == github_dhl_cur),
+            f"official={official_dhl_cur}, github={github_dhl_cur}",
+        ))
+
     notice = fuel_table_notice(config)
     if notice == "REVIEW_NEW_TABLE":
         results.append(CheckResult("official_table_notice", False, notice))
@@ -253,7 +296,6 @@ def main() -> int:
         )
     )
 
-    # Basic sanity check that the app shell is the expected product.
     title_matches = re.findall(r"运费核价助手", site_html)
     results.append(
         CheckResult(
@@ -268,31 +310,21 @@ def main() -> int:
         "deployed_rates_status": deployed_status,
         "upcoming_rates_status": upcoming_status,
         "fuel_reference_source": fuel_ref_source,
-        "worker_status": worker.get("status"),
-        "worker_note": worker.get("note"),
         "official_table_notice": notice,
-        "worker_checked_at_utc": worker.get("checked_at_utc"),
         "fuel_week": config_week,
         "fedex_fuel_rate": config_percent(config_fedex),
         "tool_fuel_rate": config_percent(config_tool),
+        "dhl_demand_free_status": dhl_demand_free_status,
         "ecb_reference_status": reference_status,
-        "ecb_reference_date": exchange.get("source_date"),
-        "checks": [item.__dict__ for item in results],
+        "ecb_reference_date": exchange.get("date"),
+        "checks": [
+            {"name": item.name, "ok": item.ok, "detail": item.detail}
+            for item in results
+        ],
     }
     print(json.dumps(output, ensure_ascii=False, indent=2))
     return 0 if output["status"] == "OK" else 1
 
 
 if __name__ == "__main__":
-    try:
-        raise SystemExit(main())
-    except Exception as error:
-        print(
-            json.dumps(
-                {"status": "ERROR", "error": str(error)},
-                ensure_ascii=False,
-                indent=2,
-            ),
-            file=sys.stderr,
-        )
-        raise SystemExit(1)
+    sys.exit(main())

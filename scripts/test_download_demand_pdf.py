@@ -15,10 +15,13 @@ DAY = date(2026, 12, 15)
 class LocalDemandDownloadTest(unittest.TestCase):
     def test_beijing_time_and_missed_starts(self):
         cases = [
-            (datetime(2026, 12, 1, 8, 36, tzinfo=timezone.utc), date(2026, 11, 15)),
-            (datetime(2026, 12, 1, 8, 37, tzinfo=timezone.utc), date(2026, 12, 1)),
-            (datetime(2026, 12, 15, 8, 37, tzinfo=timezone.utc), DAY),
-            (datetime(2026, 12, 27, tzinfo=timezone.utc), DAY),
+            # 2026-12-14 is Monday; 16:36 BJT (08:36 UTC) falls back to previous Thursday 2026-12-10
+            (datetime(2026, 12, 14, 8, 36, tzinfo=timezone.utc), date(2026, 12, 10)),
+            (datetime(2026, 12, 14, 8, 37, tzinfo=timezone.utc), date(2026, 12, 14)),
+            # 2026-12-17 is Thursday
+            (datetime(2026, 12, 17, 8, 36, tzinfo=timezone.utc), date(2026, 12, 14)),
+            (datetime(2026, 12, 17, 8, 37, tzinfo=timezone.utc), date(2026, 12, 17)),
+            (datetime(2026, 12, 20, 0, 0, tzinfo=timezone.utc), date(2026, 12, 17)),
         ]
         for now, expected in cases:
             self.assertEqual(job.due_slot(now), expected)

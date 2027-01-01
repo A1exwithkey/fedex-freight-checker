@@ -1,13 +1,12 @@
-# Fuel Surcharge Automation
+# Fuel Surcharge Automation / 燃油自动更新方案
 
-EIA USGC 航空燃油周价格 → GitHub Actions 提前计算或通过 Worker 查询 → 提交 GitHub 燃油配置 → Vercel 部署。
+## 当前机制（v4.0，已去 Cloudflare Worker 依赖）
 
-- Worker 按现有两周滞后口径换算北京时间生效周期。工具费率合计为 FedEx 燃油费率加 3 个百分点。
-- 公开接口只发布当前周有效状态。缺少数据、表区间未匹配或 GitHub 发布失败时，日志记录具体阶段，页面保留上次有效配置并显示过期提示。
-- Cloudflare 不再定时写入。GitHub Actions 在周一 08:23、10:43、12:23、14:43、16:23、18:43、20:23、22:43 及周二至周五 08:23 兜底。本周配置已写入时，定时任务不再查询 Worker；手动运行可复查。同一数据源延迟时保留既有配置。
-- 网页从部署内的 `vercel_app/data/rate_config.json` 按北京时间选择费率。如有预先写入的未来周配置，到日期后生效。
-- GitHub 每天在北京时间 07:17、16:17 直接读取 EIA，使用同一费率表和周映射预存下一适用周。缺少对应周价时记录 `NEXT_WEEK_PENDING`；未变化不写配置。预存只改 `fuel_schedule`，不覆盖当前费率。网页在北京时间周一切换时，无需等下一次任务或重新部署。
-- 旺季附加费仍由人工复核 FedEx 大陆出口 PDF 并更新对应数据包。
-- 本地复核使用 `python3 scripts/06_check_fedex_fuel_official_sources.py`，生产诊断使用 `python3 scripts/08_health_check.py`。
-
-接口、凭据和部署验收见 [Worker README](../cloudflare/fuel-surcharge-worker/README.md)。
+- **FedEx 燃油**：GitHub Actions（`.github/workflows/fuel-watchdog.yml`）直连官方 EIA 周度 XLS（`EER_EPJK_PF4_RGC_DPGw.xls`，失败回退 HTML），套用显式阶梯表 `vercel_app/data/fedex_fuel_table.json`（两周滞后口径）+ 3% 燃油冗余，写入 `vercel_app/data/rate_config.json` 的 `fuel_schedule`（滚动保留近 4 周）。
+- **DHL 燃油**：同一工作流内的独立解耦步骤调用 `scripts/dhl_fuel_watch.py --sync`，直连 MyDHL+ 中国官网抓取当周及下周公示费率，写入 `vercel_app/data/dhl_fuel_schedule.json`（滚动保留近 4 周，工具侧加 3% 燃油冗余）。
+- **解耦提交**：FedEx 与 DHL 分别执行并独立判断变更；任一方成功更新即立即提交推送并触发 Vercel 部署，不会因另一方官网临时抖动而被阻断。
+- **调度节奏**：
+  - 提前预存：每周四至周日北京时间 16:17（`17 8 * * 0,4,5,6`）
+  - 当周补查：北京时间周一 08:23、10:43、12:23、14:43、16:23、18:43、20:23、22:43，周二至周五 08:23
+  - 网页打开时不实时抓外网，按北京时间自动选用已缓存生效周。
+- **历史说明**：Cloudflare Worker 因出口持续被 EIA 返回 HTTP 403，自 2026-12-17 起连续三周未参与自动预存，已退出同步与健康检查主链路。

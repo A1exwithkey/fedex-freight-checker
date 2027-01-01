@@ -25,8 +25,10 @@ BEIJING = ZoneInfo("Asia/Shanghai")
 
 def due_slot(now: datetime) -> date:
     day = now.astimezone(BEIJING)
-    slot = day.date() if day.time() >= time(16, 37) else day.date() - timedelta(days=1)
-    return slot.replace(day=15 if slot.day >= 15 else 1)
+    candidate = day.date() if day.time() >= time(16, 37) else day.date() - timedelta(days=1)
+    while candidate.weekday() not in (0, 3):  # Monday (0) and Thursday (3)
+        candidate -= timedelta(days=1)
+    return candidate
 
 
 class LatestLink(HTMLParser):

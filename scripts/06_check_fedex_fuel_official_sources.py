@@ -19,6 +19,7 @@ import subprocess
 import urllib.request
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Callable
 
 
@@ -26,6 +27,7 @@ EIA_URL = "https://www.eia.gov/dnav/pet/hist/LeafHandler.ashx?f=W&n=PET&s=EER_EP
 EIA_XLS_URL = "https://www.eia.gov/dnav/pet/hist_xls/EER_EPJK_PF4_RGC_DPGw.xls"
 EIA_SOURCE_KEY = "EER_EPJK_PF4_RGC_DPG"
 EIA_XLS_TITLE = "Weekly U.S. Gulf Coast Kerosene-Type Jet Fuel Spot Price FOB (Dollars per Gallon)"
+DEFAULT_TABLE_PATH = Path(__file__).resolve().parents[1] / "vercel_app/data/fedex_fuel_table.json"
 FEDEX_TABLE_URL = "https://www.fedex.com/content/dam/fedex/international/rates/fedex-fuel-table-may-2026-apac.pdf"
 FEDEX_TABLE_EFFECTIVE = "Effective May 18, 2026"
 DEFAULT_BUFFER_RATE = 0.03
@@ -53,17 +55,23 @@ class FuelTableRow:
     surcharge_percent: float
 
 
-def fedex_fuel_table() -> list[FuelTableRow]:
-    rows = [
-        FuelTableRow(1.69, 1.89, 32.00),
-        FuelTableRow(1.89, 2.09, 32.25),
-    ]
-    price = 2.09
-    surcharge = 32.50
-    while price < 4.97:
-        rows.append(FuelTableRow(round(price, 2), round(price + 0.03, 2), round(surcharge, 2)))
-        price = round(price + 0.03, 2)
-        surcharge = round(surcharge + 0.25, 2)
+def fedex_fuel_table(path: Path = DEFAULT_TABLE_PATH) -> list[FuelTableRow]:
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    raw_rows = payload.get("rows")
+    if not isinstance(raw_rows, list) or not raw_rows:
+        raise ValueError("FedEx fuel table JSON is empty or missing rows")
+    rows: list[FuelTableRow] = []
+    for item in raw_rows:
+        lo = float(item["min_usd"])
+        hi = float(item["max_usd"])
+        pct = float(item["surcharge_percent"])
+        if not (math.isfinite(lo) and math.isfinite(hi) and math.isfinite(pct) and lo < hi and pct > 0):
+            raise ValueError(f"Invalid FedEx fuel table row: {item!r}")
+        if rows:
+            prev = rows[-1]
+            if not math.isclose(prev.max_usd, lo, abs_tol=1e-6) or pct <= prev.surcharge_percent:
+                raise ValueError(f"Discontinuous or non-increasing FedEx fuel table row: {item!r}")
+        rows.append(FuelTableRow(lo, hi, pct))
     return rows
 
 
@@ -155,17 +163,17 @@ def fetch_eia_workbook() -> bytes:
 
 def load_eia_prices(fetch_html: Callable[[str], str]) -> tuple[list[dict[str, Any]], str]:
     try:
-        prices = parse_eia_weekly_prices(fetch_html(EIA_URL))
-        if not prices:
-            raise ValueError("No EIA weekly observations in HTML")
-    except (ValueError, OSError, RuntimeError) as html_error:
+        return parse_eia_workbook(fetch_eia_workbook()), EIA_XLS_URL
+    except (ImportError, ValueError, OSError, RuntimeError) as workbook_error:
         try:
-            return parse_eia_workbook(fetch_eia_workbook()), EIA_XLS_URL
-        except (ImportError, ValueError, OSError, RuntimeError) as workbook_error:
+            prices = parse_eia_weekly_prices(fetch_html(EIA_URL))
+            if not prices:
+                raise ValueError("No EIA weekly observations in HTML")
+            return prices, EIA_URL
+        except (ValueError, OSError, RuntimeError) as html_error:
             raise RuntimeError(
-                f"EIA HTML failed: {html_error}; official weekly XLS failed: {workbook_error}"
-            ) from workbook_error
-    return prices, EIA_URL
+                f"Official weekly XLS failed: {workbook_error}; EIA HTML failed: {html_error}"
+            ) from html_error
 
 
 def lookup_surcharge(price: float, table: list[FuelTableRow]) -> dict[str, Any] | None:

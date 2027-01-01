@@ -136,6 +136,7 @@ Final USD = (Base Freight CNY + Seasonal Surcharge CNY) × (1 + Fuel Rate) × (1
 
 - `vercel_app/data/fedex_ip_ie_data.json`
 - `vercel_app/data/demand_schedule.json`
+- `vercel_app/data/fedex_fuel_table.json`
 - `vercel_app/data/rate_config.json`
 - `vercel_app/data/dhl_rates.json`
 - `vercel_app/data/dhl_fuel_schedule.json`
@@ -169,15 +170,12 @@ Final USD = (Base Freight CNY + Seasonal Surcharge CNY) × (1 + Fuel Rate) × (1
 - Supabase 统计用于网页底部的业务计数。
 - 这两套统计口径不同，不要混用。
 
-## 旺季附加费 PDF
+## 旺季附加费自动存档与发布
 
-- Mac 本地任务每月 1 日和 15 日北京时间 16:37 从 [FedEx 中国公告](https://www.fedex.com/zh-cn/shipping/surcharges/demand-surcharge.html) 下载首页指向的中文版原件到 `~/FedEx-Demand-PDFs`。错过时在登录后或下一轮本地检查补查最近一期；成功后不重复联网。下载失败或同一生效日的原件变更时不覆盖；日志在 `~/Library/Logs/FedExDemand`。这个任务不修改报价配置。
-- `scripts/demand_watchdog.py` 从 PDF 第一页读金额和生效区间，从说明页核验最低收费、产品定义与区域范围；按生效日保存文件链接和 SHA-256。公告中没有截止日时由下一版接替。明确过期但无接续版本时暂停报价。访问被拒、模板变化、异常涨跌、同日价格冲突或日期断档时任务失败，不覆盖旧表。未给截止日的旧表在公告不可用时可能滞后，需查看 Actions 失败记录。
-- GitHub 已取消旺季定时下载。手动 `publish` 仅在变更且回归通过时发布版本表，不写协议数据。手动 `verify` 只在临时运行环境验证；定时或手动 `health` 只检查线上核价版本。已有旧标签页不下载新部署，跨周自动生效的前提是页面已加载包含下期数据的版本。
-- GitHub 托管运行器可能收到 HTTP 200 的拒绝访问页。此时不能认定官方未更新。可在 Actions → FedEx demand and production checks → Run workflow 中填写来自供应商通知的官方英文 PDF 公开链接 `pdf_url`，先 `verify` 再 `publish`。不提交邮件内容、私有链接或令牌；若 PDF 本身不可读，保持旧表并复核。
-- 离线测试：Python 3.12 安装 `pypdf==6.21.4`，执行 `python -B -m unittest discover -s scripts`、`npm --prefix vercel_app run smoke`。联网试读：`python scripts/demand_watchdog.py`。补录时用可重复的 `--pdf-url` 指定官方英文 PDF，只有显式加 `--write` 才改本地表。旧脚本 04 供历史 Excel 流程使用，不生成线上版本表。
+- Mac 本地任务 `com.fedex.demand-pdf` 每周一、周四北京时间 16:37（每 30 分钟补查漏跑）执行 `scripts/auto_publish_demand.py --publish`：先从 FedEx 中国公告下载中文版原件存档到 `~/FedEx-Demand-PDFs`，再拉取同生效日官方英文 PDF（支持公告列表自动回退）解析校验并在临时沙盒跑完 `smoke.ts` 后，自动通过 GitHub API 更新 `vercel_app/data/demand_schedule.json`、等待 Vercel 部署并核验线上 `data-demand-versions`；日志位于 `~/Library/Logs/FedExDemand/publish.log`。
+- 如需退回“仅下载存档、不发布”，可执行 `.venv/bin/python -B scripts/install_demand_download_agent.py --archive-only`。
 
-在 macOS 上从仓库根目录安装或重装 PDF 下载任务：
+在 macOS 上安装或重装自动发布任务：
 
 ```bash
 python3 -m venv .venv
@@ -185,60 +183,32 @@ python3 -m venv .venv
 .venv/bin/python -B scripts/install_demand_download_agent.py
 ```
 
-只手动下载一次可运行 `.venv/bin/python -B scripts/download_demand_pdf.py --now`。
+## 燃油费自动更新（FedEx + DHL 解耦同步）
 
-## 燃油费自动更新
+GitHub Actions（`.github/workflows/fuel-watchdog.yml`）直接负责双承运商周燃油自动同步（Cloudflare Worker 已退出同步主链路）：
 
-`cloudflare/fuel-surcharge-worker/` 和 GitHub watchdog 配合定时检查燃油费：
+1. **FedEx**：直连 EIA 官方周度 XLS（失败回退 HTML），套用显式阶梯表 `vercel_app/data/fedex_fuel_table.json`（+3% 燃油冗余），更新 `vercel_app/data/rate_config.json` 的 `fuel_schedule`（近 4 周）。
+2. **DHL**：独立步骤调用 `scripts/dhl_fuel_watch.py --sync` 直连 MyDHL+ 中国官网，更新 `vercel_app/data/dhl_fuel_schedule.json`（近 4 周，网页侧 +3% 燃油冗余）。
+3. **解耦提交**：两家互不阻断，任一方有变更即自动提交 `main` 并触发 Vercel 部署；网页打开时不实时抓外网，按北京时间自动切周。
+4. **调度节奏**：每周四至周日北京时间 16:17 提前预存下周；周一错峰与周二至周五 08:23 做当周补查。
 
-1. 读取 EIA 官方 USGC 航空燃油周价格
-2. 套用 FedEx APAC 燃油附加费表
-3. Worker 提供当前适用周查询，GitHub watchdog 提前准备下一适用周
-4. GitHub Actions 在配置有变化时提交；Worker 不再写入
-5. Vercel 连接 GitHub 后，监听 GitHub commit 自动部署
-6. GitHub Actions 运行日志记录检查及发布状态
-
-当前策略：
-
-- 燃油费提前写入 `fuel_schedule`，保留最近四条，历史可通过 Git 回溯。页面、去重和健康检查优先按适用周读计划，根字段仅兼容旧配置。
-- 到生效日期当天，网页按北京时间自动切换当前适用燃油费
-- 网页打开时不实时抓 FedEx 或 EIA，避免首屏变慢
-
-## 项目维护
+## 项目维护与健康检查
 
 - 系统架构：`docs/system_architecture.md`
-- 历史问题、回归防线与剩余风险：[核价可靠性清单](docs/reliability.md)
+- 核价可靠性清单：[reliability.md](docs/reliability.md)
 - 数据版本清单：`docs/data_version_manifest.md`
 - 运维手册：`docs/operations_manual.md`
-- 发布检查清单：`docs/release_checklist.md`
-- 燃油费自动更新方案：`docs/fuel_surcharge_automation_plan.md`
-- Cloudflare Worker：`cloudflare/fuel-surcharge-worker/`
-- 每次更新价格表、旺季附加费、燃油费、汇率逻辑或网页逻辑，都要更新 `CHANGELOG.md`
+- 燃油自动化方案：`docs/fuel_surcharge_automation_plan.md`
 
-线上健康检查：
+每日线上健康检查（每天北京时间 09:30 自动执行）：
 
 ```bash
-python3 scripts/08_health_check.py
+.venv/bin/python -B scripts/08_health_check.py
 ```
 
-该脚本会检查：
+覆盖 FedEx 燃油三方核对（EIA vs GitHub vs 线上）、DHL 燃油三方核对（MyDHL+ vs GitHub vs 线上）、周日下周预存检查、旺季版本核对、DHL 需求费免期到期前 7 天预警与默认汇率检查。
 
-- Worker 当前燃油费
-- GitHub 燃油与旺季计划、线上 HTML 携带的当前及待生效版本；周日缺少下周燃油视为异常。每天北京时间 09:30 计划执行。
-- 官方燃油表公告链接变更时报告复核；`NO_TABLE_LINK` 或 `UNAVAILABLE` 不代表已确认官方对照表仍有效。
-- 核价页面默认汇率及 ECB 参考接口状态
+## 当前注意事项
 
-若结果不是 `OK`，优先按脚本输出定位链路断点。
-
-燃油自动化兜底：
-
-- Cloudflare Worker 只保留查询和缓存刷新接口，不配置 Cron；发布及定时任务由 GitHub Actions 负责。Worker 与 GitHub Actions 均支持在 EIA 历史网页失败时自动回退读取同一周度序列的官方 XLS。
-- GitHub 每周四至周日北京时间 16:17（`17 8 * * 0,4,5,6`）检查 EIA 官方周价，数据可用即预存下周费率，只更新 `fuel_schedule`。数据未公布或未变化时不产生提交；网页到生效日才启用。
-- GitHub Actions watchdog：北京时间周一 08:23、10:43、12:23、14:43、16:23、18:43、20:23、22:43，周二至周五 08:23。仅当本周费率未写入时才查询 Worker 并尝试同步 `rate_config.json`；手动运行始终复查。
-- 本周未入库且 Worker 无法提供有效结果时，定时补查直接使用 EIA。预存、补查及 Worker 查询遇到 EIA 历史网页读取失败时，都会尝试同一周度序列的官方 XLS，不用旧观测补写未来周期。Python 工作流会安装 `xlrd==2.0.2`，Worker 内置零依赖 BIFF8 `.xls` 解析器。Cron 为计划时间，不保证准点执行。Cloudflare Worker 的发布独立于仓库推送。
-
-## 当前风险点
-
-- FedEx 燃油表目前由代码推导区间，后续应沉淀成显式 JSON/CSV 表并抽查。
-- 反馈留言入口暂未接数据库，当前不作为正式反馈系统。
-- 超过 68kg、偏远地区、特殊处理、税费等特殊案例仍需人工复核。
+- DHL 合同需求费免费期预计至 `2027-02-05`；到期后页面自动平滑降级（顶部与复制文本醒目提示「未含 DHL 需求费，需核实」，仍按需求费 0 输出参考价），且健康检查会在到期前 7 天提前预警。
+- 超过 68kg、单件超 25kg / 最长边超 100cm、偏远地区、电池件及税费仍需人工复核。

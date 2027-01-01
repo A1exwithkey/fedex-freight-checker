@@ -255,5 +255,8 @@ assert.equal(currentDhlFuel(dhlFuel.weeks, "2027-01-01")?.rate, 0.3925);
 assert.equal(currentDhlFuel(dhlFuel.weeks, "2027-01-04")?.rate, 0.3775);
 const dhlEst = calculateDhlEstimate(dhlUs50.special!.base, 0, 0.3925 + 0.03, DEFAULT_MARKUP, 6.5, "50 CNY/kg × 50 kg");
 assert.ok(dhlEst.usd !== null && Math.abs(dhlEst.usd - 601.83) < 0.01);
+// Post-free-period graceful degradation: still calculates reference total excluding unconfirmed demand fee.
+const dhlGraceful = calculateDhlEstimate(dhlUs50.base, 0, 0.3775 + 0.03, DEFAULT_MARKUP, 6.5, "52.74 CNY/kg × 50 kg");
+assert.ok(dhlGraceful.usd !== null && dhlGraceful.usd > 0);
 
 console.log("IP/IE 2027, DHL normal/special, fuel schedules, aliases and weight boundaries passed.");

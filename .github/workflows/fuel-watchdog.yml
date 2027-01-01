@@ -45,6 +45,8 @@ jobs:
         run: python3 -m pip install xlrd==2.0.2
 
       - name: Check FedEx fuel and sync config
+        id: fedex
+        continue-on-error: true
         env:
           TRIGGER_SCHEDULE: ${{ github.event.schedule }}
         run: |
@@ -58,23 +60,44 @@ jobs:
           fi
 
       - name: Check DHL fuel and sync schedule
+        id: dhl
+        continue-on-error: true
         run: python3 scripts/dhl_fuel_watch.py --sync
 
       - name: Show diff
         run: git diff -- vercel_app/data/rate_config.json vercel_app/data/dhl_fuel_schedule.json
 
-      - name: Commit fuel configs if changed
+      - name: Commit successful fuel updates
+        env:
+          FEDEX_OUTCOME: ${{ steps.fedex.outcome }}
+          DHL_OUTCOME: ${{ steps.dhl.outcome }}
         run: |
-          if git diff --quiet -- vercel_app/data/rate_config.json vercel_app/data/dhl_fuel_schedule.json; then
-            echo "No fuel config change."
+          staged=()
+          if [ "$FEDEX_OUTCOME" = "success" ] && ! git diff --quiet -- vercel_app/data/rate_config.json; then
+            git add vercel_app/data/rate_config.json
+            staged+=("FedEx")
+          fi
+          if [ "$DHL_OUTCOME" = "success" ] && ! git diff --quiet -- vercel_app/data/dhl_fuel_schedule.json; then
+            git add vercel_app/data/dhl_fuel_schedule.json
+            staged+=("DHL")
+          fi
+          if [ "${#staged[@]}" -eq 0 ]; then
+            echo "No successful fuel config changes to commit."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add vercel_app/data/rate_config.json vercel_app/data/dhl_fuel_schedule.json
+          joined=$(IFS=/; echo "${staged[*]}")
           if [ "$PREPARE_NEXT" = true ]; then
-            git commit -m "Stage next FedEx/DHL fuel surcharge week"
+            git commit -m "Stage next ${joined} fuel surcharge week"
           else
-            git commit -m "Update FedEx/DHL fuel surcharge schedules"
+            git commit -m "Update ${joined} fuel surcharge schedule"
           fi
           git push
+
+      - name: Report failure if either carrier sync failed
+        if: steps.fedex.outcome != 'success' || steps.dhl.outcome != 'success'
+        run: |
+          echo "FedEx sync outcome: ${{ steps.fedex.outcome }}"
+          echo "DHL sync outcome: ${{ steps.dhl.outcome }}"
+          exit 1

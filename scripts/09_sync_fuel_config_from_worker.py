@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Sync vercel_app/data/rate_config.json from the public fuel Worker.
+"""Sync vercel_app/data/rate_config.json directly from official EIA weekly jet fuel data.
 
-Current-week runs use the public Worker endpoint. Advance runs use the
-existing EIA/FedEx source calculation and only stage the following week.
+Both current-week sync and advance next-week staging read official EIA data
+(preferring the weekly XLS workbook with HTML fallback) and apply the explicit
+FedEx APAC fuel surcharge table in vercel_app/data/fedex_fuel_table.json.
 """
 
 from __future__ import annotations
@@ -181,7 +182,7 @@ def sync_config(
         "fuel_buffer_rate": next_item["fuel_buffer_rate"],
         "default_fuel_rate": next_item["default_fuel_rate"],
         "fuel_schedule": merged_schedule,
-        "fuel_update_method": "Auto synced from Cloudflare Worker public fuel endpoint by GitHub Actions watchdog.",
+        "fuel_update_method": "GitHub Actions direct EIA official weekly XLS sync.",
         "updated_at": today_utc_date(),
     }
 
@@ -237,25 +238,20 @@ def main(*, skip_if_current: bool = False, prepare_next: bool = False) -> int:
         print(json.dumps({"status": "ALREADY_CURRENT", "fuel_week": current_week}, ensure_ascii=False))
         return 0
 
-    try:
-        worker = json.loads(fetch_text(WORKER_URL))
-        next_config, changed = sync_config(config, worker, today)
-    except (ValueError, RuntimeError, OSError) as error:
-        if not skip_if_current:
-            raise
-        print(f"Worker unavailable or invalid ({type(error).__name__}); checking EIA directly.", file=sys.stderr)
-        source = runpy.run_path(str(Path(__file__).with_name("06_check_fedex_fuel_official_sources.py")))
-        worker = source["build_payload"](float(config["fuel_buffer_rate"]), as_of=today,
-                                         fetch_html=fetch_text)
-        next_config, changed = sync_config(config, worker, today)
-        next_config["fuel_update_method"] = "GitHub Actions direct EIA fallback."
+    source = runpy.run_path(str(Path(__file__).with_name("06_check_fedex_fuel_official_sources.py")))
+    worker = source["build_payload"](
+        float(config["fuel_buffer_rate"]),
+        as_of=today,
+        fetch_html=fetch_text,
+    )
+    next_config, changed = sync_config(config, worker, today)
 
     if changed:
         save_json(CONFIG_PATH, next_config)
 
     print(json.dumps({
         "status": "UPDATED" if changed else "UNCHANGED",
-        "worker_checked_at_utc": worker.get("checked_at_utc"),
+        "checked_at_utc": worker.get("checked_at_utc"),
         "eia_source": (worker.get("sources") or {}).get("eia_weekly_usgc_jet_fuel"),
         "fuel_week": worker.get("fedex_apply_week", {}).get("label"),
         "fedex_fuel_rate_percent": worker.get("fedex_fuel_rate_percent"),

@@ -1,114 +1,67 @@
 # System Architecture / 系统架构
 
-本文档定义当前项目主线，避免 Excel、Streamlit、Next.js、Cloudflare Worker 等历史阶段混在一起。
+本文档定义 `fedex-freight-checker`（v4.0）当前生产主线，避免与早期 Excel、Streamlit、Cloudflare Worker 等历史阶段混淆。
 
 ## 当前定位
 
-`fedex-freight-checker` 是一个内部 FedEx 运费快速预估工具。当前生产主线是：
+内部 FedEx + DHL 国际出口运费快速预估工具，生产主线由以下 4 部分组成：
 
 ```text
-Vercel / Next.js 网页
-+ JSON 费率数据
-+ Supabase 轻量统计
-+ Cloudflare Worker 燃油自动更新
+Vercel / Next.js 网页（vercel_app/，UI v4.0）
++ 6 份结构化 JSON 运行时费率数据（vercel_app/data/）
++ GitHub Actions 双承运商解耦燃油自动同步与每日三方健康检查
++ Mac 本机 LaunchAgent（每周一/四 16:37 需求附加费存档 + 校验 + 自动发布）
++ Supabase 轻量访问/试算统计
 ```
 
-Excel 和 Streamlit 版本只作为历史验证资产，不再作为生产入口。
+> 注：自 2026-12-17 起连续三周全部燃油预存均由 GitHub Actions 直连 EIA 完成，Cloudflare Worker 因出口持续被 EIA 403 拦截已正式退出同步与健康检查主链路。
 
 ## 主线目录
 
 | 目录 / 文件 | 作用 | 是否生产主线 |
 | --- | --- | --- |
-| `vercel_app/` | Next.js 网页应用 | 是 |
-| `vercel_app/data/fedex_ip_ie_data.json` | IP / IE 报价核心数据 | 是 |
-| `vercel_app/data/rate_config.json` | 网页版本、燃油、汇率默认值 | 是 |
-| `vercel_app/lib/calculator.ts` | 运费核价核心计算逻辑 | 是 |
-| `vercel_app/app/api/exchange-rate/route.ts` | 独立 ECB 参考接口，供健康检查查看 | 是 |
-| `vercel_app/app/api/stats/route.ts` | Supabase 统计接口 | 是 |
-| `cloudflare/fuel-surcharge-worker/` | 燃油费自动检查和发布 | 是 |
-| `scripts/08_health_check.py` | 线上健康检查 | 是 |
-| `data_processed/` | 历史加工数据和中间产物 | 否，参考 |
-| `app/streamlit_app.py` | Streamlit 历史版本 | 否，归档候选 |
-| `scripts/01_*` - `07_*` | PDF/Excel/JSON 加工脚本 | 部分，仅数据更新时使用 |
+| `vercel_app/` | Next.js v4.0 网页应用 | 是 |
+| `vercel_app/data/fedex_ip_ie_data.json` | FedEx 2027 IP / IE 协议价与 27 分区 | 是 |
+| `vercel_app/data/demand_schedule.json` | FedEx 旺季 / 需求附加费版本表 | 是 |
+| `vercel_app/data/fedex_fuel_table.json` | FedEx APAC 燃油阶梯表（显式 JSON） | 是 |
+| `vercel_app/data/rate_config.json` | FedEx 燃油周缓存与默认汇率 | 是 |
+| `vercel_app/data/dhl_rates.json` | DHL 2027 协议价、重货特价与免期配置 | 是 |
+| `vercel_app/data/dhl_fuel_schedule.json` | DHL 中国每周燃油缓存 | 是 |
+| `vercel_app/lib/calculator.ts` | FedEx 核价核心逻辑 | 是 |
+| `vercel_app/lib/dhl-quote.ts` | DHL 核价与重货特价逻辑 | 是 |
+| `.github/workflows/fuel-watchdog.yml` | FedEx 与 DHL 解耦周燃油自动同步 | 是 |
+| `.github/workflows/rate-audit.yml` | 每日 09:30 三方健康检查 | 是 |
+| `.github/workflows/quote-regression.yml` | 每次推送只读回归检查 | 是 |
+| `scripts/06_*`、`08_*`、`09_*`、`dhl_fuel_watch.py` | 燃油同步与健康检查脚本 | 是 |
+| `scripts/demand_watchdog.py`、`download_demand_pdf.py`、`auto_publish_demand.py` | Mac 需求附加费闭环发布脚本 | 是（本机触发） |
+| `cloudflare/fuel-surcharge-worker/` | 历史查询 Worker（已退出主链路） | 否，历史留存 |
+| `app/`、`data_processed/`、`outputs/` | 历史 Streamlit / Excel 资产 | 否，归档 |
 
-## 分层架构
+## 关键自动化数据流
 
-### 前端层
-
-- `vercel_app/app/page.tsx`
-- `vercel_app/app/globals.css`
-
-负责页面展示、用户输入、IP/IE 报价结果、版本信息和统计展示。
-
-### 业务逻辑层
-
-- `vercel_app/lib/calculator.ts`
-
-负责国家匹配、分区匹配、固定费率、每公斤费率、旺季附加费、燃油费、冗余和汇率换算。
-
-### 数据层
-
-- `vercel_app/data/fedex_ip_ie_data.json`
-- `vercel_app/data/rate_config.json`
-- Supabase `usage_visitors` / `usage_events`
-
-网页运行时只应依赖 `vercel_app/data/` 和 API，不应读取 `data_processed/`。
-
-### 集成层
-
-- Vercel：网页部署
-- GitHub：代码和配置版本
-- Cloudflare Worker：燃油费查询和缓存；GitHub Actions 负责定时检查与发布
-- Supabase：访问和试算统计
-- Cloudflare 日志：燃油检查和发布记录
-- ECB：参考汇率。核价页使用可编辑的 6.5 默认值
-- EIA + FedEx 燃油表：燃油费来源
-
-### 配置层
-
-- `vercel_app/data/rate_config.json`
-- `cloudflare/fuel-surcharge-worker/wrangler.toml`
-- Vercel Environment Variables
-- Cloudflare Secrets
-
-任何 secret 不得写入代码、日志、文档或提交记录。
-
-## 关键数据流
-
-### 用户报价
+### 1. 每周燃油自动缓存（GitHub Actions · 解耦互不阻断）
 
 ```text
-目的地 + 重量
-→ alias 匹配
-→ 国家/地区 + Zone
-→ IP/IE 费率表
-→ 旺季附加费
-→ 燃油费
-→ 冗余系数
-→ 汇率
-→ 最终 CNY / USD
+每周四–周日 16:17 提前预存 + 周一–周五补查（fuel-watchdog.yml）
+  ├── FedEx 独立步骤：EIA 官方周度 XLS（HTML 回退）→ fedex_fuel_table.json → rate_config.json
+  └── DHL   独立步骤：MyDHL+ 中国官网 → dhl_fuel_schedule.json
+        ↓ 任一成功变更即单独/合并提交 main → Vercel 自动部署 → 网页按北京时间切周
 ```
 
-### 燃油自动更新
+### 2. 需求附加费自动发布（Mac LaunchAgent）
 
 ```text
-Cloudflare Cron
-→ EIA 周价格
-→ FedEx APAC 燃油表
-→ 当前适用周燃油费
-→ 更新 GitHub rate_config.json
-→ Vercel 自动部署
-→ 网页显示新燃油费
+每周一 / 周四 16:37（com.fedex.demand-pdf，每 30 分钟补查漏跑）
+  → 下载中文原件存档至 ~/FedEx-Demand-PDFs
+  → 拉取对应官方英文 PDF（支持公告列表自动回退）→ 解析校验 + 临时沙盒跑 smoke.ts
+  → GitHub Contents API 更新 demand_schedule.json → Vercel 部署 → 校验线上 data-demand-versions
 ```
 
-## AI 参与边界
+### 3. 前端核价公式（FedEx 与 DHL 统一）
 
-生产运行时没有 AI 参与。AI 只用于开发、排查、数据整理、文档和自动化辅助。报价计算必须保持确定性。
+```text
+最终 USD = (基础运费 + 旺季 / 需求附加费) × (1 + 承运商燃油率) × (1 + 额外冗余) ÷ 汇率
+```
 
-## 维护原则
-
-- 生产主线只看 `vercel_app/` 和 `cloudflare/fuel-surcharge-worker/`。
-- 改业务规则必须跑 `npm run smoke` 和 `npm run build`。
-- 改燃油自动化必须跑 `scripts/08_health_check.py`。
-- 新数据先进入结构化 JSON，再进入网页。
-- 不在用户打开网页时抓 FedEx / EIA，避免首屏变慢。
+- 两家燃油均在各自官网当周费率基础上加 3 个百分点；全渠道共用默认 10% 额外冗余与 6.5 汇率。
+- DHL 需求费在 `demandFreeUntil`（预计 `2027-02-05`）前按 `0` 计算；到期后平滑降级：页面与复制文案均醒目提示「未含 DHL 需求费，需核实」，但仍保留按 `0` 计算的参考总价避免业务中断。

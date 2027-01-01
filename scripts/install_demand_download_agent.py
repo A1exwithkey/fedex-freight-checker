@@ -1,5 +1,6 @@
-"""Install the current user's FedEx PDF downloader on macOS."""
+"""Install the current user's FedEx demand archive & auto-publish agent on macOS."""
 
+import argparse
 import os
 import plistlib
 import subprocess
@@ -10,6 +11,11 @@ import pypdf  # Verify the selected interpreter has the archive dependency.
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--archive-only", action="store_true",
+                        help="Run download_demand_pdf.py without GitHub auto-publication")
+    args = parser.parse_args()
+
     label = "com.fedex.demand-pdf"
     domain = f"gui/{os.getuid()}"
     target = f"{domain}/{label}"
@@ -18,18 +24,28 @@ def main():
     logs = home / "Library/Logs/FedExDemand"
     logs.mkdir(parents=True, exist_ok=True)
     agent.parent.mkdir(parents=True, exist_ok=True)
-    script = Path(__file__).resolve().with_name("download_demand_pdf.py")
+
+    if args.archive_only:
+        script = Path(__file__).resolve().with_name("download_demand_pdf.py")
+        program_args = [sys.executable, "-B", str(script)]
+        out_log, err_log = logs / "download.log", logs / "download.err"
+    else:
+        script = Path(__file__).resolve().with_name("auto_publish_demand.py")
+        program_args = [sys.executable, "-B", str(script), "--publish"]
+        out_log, err_log = logs / "publish.log", logs / "publish.err"
+
     payload = {
         "Label": label,
-        "ProgramArguments": [sys.executable, "-B", str(script)],
+        "ProgramArguments": program_args,
         "RunAtLoad": True,
+        # Every Monday (1) and Thursday (4) at 16:37 local (Beijing) time.
         "StartCalendarInterval": [
-            {"Day": day, "Hour": 16, "Minute": 37} for day in (1, 15)
+            {"Weekday": weekday, "Hour": 16, "Minute": 37} for weekday in (1, 4)
         ],
         # Covers missed starts and fetch failures; the script gates Beijing slots.
         "StartInterval": 1800,
-        "StandardOutPath": str(logs / "download.log"),
-        "StandardErrorPath": str(logs / "download.err"),
+        "StandardOutPath": str(out_log),
+        "StandardErrorPath": str(err_log),
     }
     ctl = "/bin/launchctl"
     subprocess.run([ctl, "print", domain], check=True, stdout=subprocess.DEVNULL)
@@ -38,7 +54,8 @@ def main():
     agent.write_bytes(plistlib.dumps(payload))
     subprocess.run(["/usr/bin/plutil", "-lint", str(agent)], check=True)
     subprocess.run([ctl, "bootstrap", domain, str(agent)], check=True)
-    print(f"Loaded {target} with pypdf {pypdf.__version__}")
+    mode = "archive-only" if args.archive_only else "auto-publish"
+    print(f"Loaded {target} ({mode}, Mon/Thu 16:37) with pypdf {pypdf.__version__}")
 
 
 if __name__ == "__main__":

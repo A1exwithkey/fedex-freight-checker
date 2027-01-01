@@ -1,6 +1,16 @@
 # Handoff for Codex — `fedex-freight-checker` (2027-01-01)
 
-## 2027-01-01 v4.0 正式发布交接（Antigravity → Codex）
+## 2027-01-01 v4.0.1 自动化重构与全闭环交接（Antigravity → Codex）
+
+在 v4.0 上线基础上，已完成自动化链路重构、健康检查补盲、DHL 免期平滑降级与文档全面收口：
+- **去 Cloudflare Worker 依赖 & 双承运商解耦**：确认 Worker 自 2026-12-19 起持续 EIA 403、近三周全由 GitHub Actions 直连 EIA 完成；`06`/`09`/`08` 已统一改为直连 EIA XLS 首选（HTML 回退），`fuel-watchdog.yml` 中 FedEx 与 DHL 独立同步与提交，互不阻断。
+- **FedEx 阶梯表外置**：新增 `vercel_app/data/fedex_fuel_table.json`（98 档显式表 + 连续性校验）。
+- **健康检查三方全覆盖**：`08_health_check.py` 新增 MyDHL+ 官网三方比对、周日下周 DHL 预存检查、DHL 免期前 7 天预警（`EXPIRING_SOON`）。
+- **Mac 需求附加费自动发布闭环已启用**：`scripts/auto_publish_demand.py` 与 `scripts/test_auto_publish_demand.py` 已正式入库；本机 `com.fedex.demand-pdf` LaunchAgent 已切换为**每周一/周四 16:37** 自动执行 `auto_publish_demand.py --publish`（含英文公告列表回退，日志见 `~/Library/Logs/FedExDemand/publish.log`）。
+- **DHL 免期平滑降级**：`2027-02-05` 后页面仍给出按需求费 0 计算的参考价，同时在顶部黄条、明细胶囊（`待核（未计）`）与复制文本中明确标注未含需求费。
+- **文档统一**：`docs/data_version_manifest.md`、`system_architecture.md`、`operations_manual.md`、`fuel_surcharge_automation_plan.md`、`reliability.md`、`README.md`、`CHANGELOG.md` 已全部同步至 v4.0.1 架构。
+
+### 2027-01-01 v4.0 正式发布交接（Antigravity → Codex）
 
 本次已接力完成 v4.0 单版精修 UI、FedEx 2027 新协议价、12-28 需求附加费、DHL 协议价与重货特价、以及 DHL 每周燃油自动缓存链路，并已同步至生产 Next.js 应用（`vercel_app/`）且推送 `origin/main` 触发 Vercel 自动部署。
 

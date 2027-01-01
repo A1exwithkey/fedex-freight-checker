@@ -44,7 +44,7 @@
   "exchange_rate_updated_at": "Manual default",
   "fuel_source_url": "https://www.fedex.com/zh-cn/shipping/surcharges.html",
   "fuel_table_url": "https://www.fedex.com/content/dam/fedex/international/rates/fedex-fuel-table-may-2026-apac.pdf",
-  "fuel_update_method": "Auto synced from Cloudflare Worker public fuel endpoint by GitHub Actions watchdog.",
+  "fuel_update_method": "GitHub Actions direct EIA official weekly XLS sync.",
   "fuel_auto_update_url": "https://fedex-fuel-surcharge-checker.a1exwithkey.workers.dev/fuel-current",
   "updated_at": "2027-01-01"
 }

@@ -287,7 +287,7 @@ export default function Home() {
       Ie: toFedex(ieResult),
       Dhl: calculateDhlEstimate(
         dhlQuote.base,
-        dhlFreeDemand && dhlQuote.base !== null ? 0 : null,
+        dhlQuote.base !== null ? 0 : null,
         dhlFuelRate,
         markup,
         exchangeRate,
@@ -295,7 +295,7 @@ export default function Home() {
       ),
       Special: calculateDhlEstimate(
         dhlQuote.special?.base ?? null,
-        dhlFreeDemand && dhlQuote.special ? 0 : null,
+        dhlQuote.special ? 0 : null,
         dhlFuelRate,
         markup,
         exchangeRate,
@@ -335,7 +335,7 @@ export default function Home() {
   const warnings = [
     fedexFuelExpired ? "FedEx 燃油周期已过期，请复核。" : "",
     dhlFuelMissing ? "DHL 当期燃油费率待核。" : "",
-    !dhlFreeDemand ? "DHL 需求附加费减免已过预计免费期，请复核。" : "",
+    !dhlFreeDemand ? "DHL 需求附加费减免已过预计免费期，当前参考价暂未计入需求附加费，请单独核实。" : "",
   ].filter(Boolean);
 
   const dataHealthy = warnings.length === 0;
@@ -365,7 +365,10 @@ export default function Home() {
   async function copyServiceQuote(service: ServiceKey) {
     const est = estimates[service];
     if (est.usd === null) return;
-    const suffix = service === "Special" ? "（特价建议单独核实）" : "";
+    const notes: string[] = [];
+    if (service === "Special") notes.push("特价建议单独核实");
+    if ((service === "Dhl" || service === "Special") && !dhlFreeDemand) notes.push("未含DHL需求费，需核实");
+    const suffix = notes.length > 0 ? `（${notes.join("；")}）` : "";
     const text = `${SERVICE_LABELS[service]} · ${matchedDisplayName || destination} · ${weightInput} kg · USD ${fmtMoney(est.usd)}${suffix}`;
     let copied = false;
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -958,7 +961,7 @@ export default function Home() {
                         </span>
                         {dhlQuote.base !== null && (
                           <span className="v4-peak-pill" data-state={dhlFreeDemand ? "free" : "review"}>
-                            {dhlFreeDemand ? "免费" : "待核"}
+                            {dhlFreeDemand ? "免费" : "待核（未计）"}
                           </span>
                         )}
                       </td>
@@ -969,7 +972,7 @@ export default function Home() {
                               {estimates.Special.demand === 0 ? "0.00" : fmtMoney(estimates.Special.demand)}
                             </span>
                             <span className="v4-peak-pill" data-state={dhlFreeDemand ? "free" : "review"}>
-                              {dhlFreeDemand ? "免费" : "待核"}
+                              {dhlFreeDemand ? "免费" : "待核（未计）"}
                             </span>
                           </>
                         )}

@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## v4.0.1 - 2027-01-01（自动化重构与文档收口）
+
+- 同步与健康检查主链路正式移除 Cloudflare Worker 依赖，改为 GitHub Actions 优先直连官方 EIA 周度 XLS（失败回退 HTML），彻底修复手动同步受 Worker 403 阻断的问题；`fuel-watchdog.yml` 中 FedEx 与 DHL 燃油同步解耦，互不阻断提交。
+- 将 FedEx APAC 燃油阶梯表外置为显式 JSON `vercel_app/data/fedex_fuel_table.json`（含区间连续性校验）。
+- 升级 `scripts/08_health_check.py`：补齐 MyDHL+ 官网 vs GitHub vs 线上三方燃油核对、周日下周 DHL 预存检查、DHL 需求费免期到期前 7 天预警（`EXPIRING_SOON`），并将无法核实燃油表链接的状态明确为 `LINK_UNVERIFIED`。
+- 正式打通 Mac 本机 `com.fedex.demand-pdf` 需求附加费自动发布闭环（每周一/周四 16:37 存档中文原件 + 英文公告回退解析 + 沙盒跑 `smoke.ts` + 自动更新 GitHub + 验真线上版本）。
+- 前端补齐 `2027-02-05` 后 DHL 需求费免期过期平滑降级（醒目提示「未含 DHL 需求费，需核实」，仍按需求费 0 输出参考总价）；同步更新 `docs/` 全部核心文档与 `README.md`、`HANDOFF.md`。
+
 ## v4.0 - 2027-01-01
 
 - 生产网页升级至 UI v4.0：同屏 4 栏对比 FedEx 国际优先 (IP)、FedEx 国际经济 (IE)、DHL 环球快递与 DHL 重货特价；左右双栏等高，右上角沿用向下展开式「数据参考」与「更新说明」，默认重量设为 `1 kg`。
